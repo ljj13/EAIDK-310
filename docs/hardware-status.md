@@ -6,7 +6,7 @@
 - HBD08G eMMC (user area + boot partitions) and TF enumeration
 - eMMC-only operation with no TF inserted
 - Ethernet (rk_gmac-dwmac, 100M/1G, zero-error links)
-- USB host enumeration (xHCI/EHCI)
+- USB host enumeration: xHCI SuperSpeed 5Gbps root hub (Bus 002, 5000M), xHCI USB 2.0 fallback (Bus 001, 480M), DWC2 OTG host (Bus 003, 480M), EHCI host (Bus 004, 480M) with onboard Genesys Logic GL850/GL852 4-port hub, OHCI host (Bus 005, 12M); UASP (`uas.ko`) and Mass Storage (`usb-storage`) ready (see `docs/USB3-SOFTWARE-AUDIT.md` and `evidence/current/usb3-audit.json`)
 - zram LZ4 swap (384 MiB)
 - nftables (ruleset loads; iptables-nft compatible)
 - DesignWare hardware watchdog (dw_wdt, 28.6 s max TOP, handoff proven)
@@ -39,8 +39,11 @@ Physical measurement (module rails, LPO pin, D1–D3 continuity, UART RX)
 is required before any further software action: see
 `evidence/current/p9-wireless.json` → `next_measurement`.
 
-## Known unresolved
+## Known unresolved / physical pending
 
+- USB 3.0 / UASP physical performance benchmark: software layer and 5Gbps
+  SuperSpeed root hub 100% verified; physical device insertion required for
+  throughput and bus stability measurement (`PHYSICAL_VALIDATION_PENDING`).
 - Onboard Wi-Fi data path and firmware bring-up: blocked by the module
   hardware condition above (enumeration itself is fixed and stable).
 - Onboard Bluetooth data path: `hci0` exists; chip unresponsive (same

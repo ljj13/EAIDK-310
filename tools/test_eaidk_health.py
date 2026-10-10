@@ -205,6 +205,77 @@ class TestOtaState(unittest.TestCase):
         self.assertFalse(data["present"])
 
 
+class TestCollectUsb(unittest.TestCase):
+    def test_fixture_usb3(self):
+        with tempfile.TemporaryDirectory() as root:
+            # DWC3 platform device
+            dwc3 = os.path.join(root, "bus", "platform", "devices", "ff600000.usb")
+            os.makedirs(os.path.join(dwc3, "of_node"), exist_ok=True)
+            _touch(os.path.join(dwc3, "of_node", "dr_mode"), "host\x00")
+            _touch(os.path.join(dwc3, "driver"), "")  # plain file for islink mock
+            
+            # xHCI platform device
+            xhci = os.path.join(root, "bus", "platform", "devices", "xhci-hcd.0.auto")
+            os.makedirs(xhci, exist_ok=True)
+            _touch(os.path.join(xhci, "driver"), "")
+
+            # Regulator
+            reg = os.path.join(root, "class", "regulator", "regulator.10")
+            os.makedirs(reg, exist_ok=True)
+            _touch(os.path.join(reg, "name"), "vcc_host_5v\n")
+            _touch(os.path.join(reg, "state"), "enabled\n")
+
+            # USB Root Hubs
+            u1 = os.path.join(root, "bus", "usb", "devices", "usb1")
+            os.makedirs(u1, exist_ok=True)
+            _touch(os.path.join(u1, "speed"), "480\n")
+            _touch(os.path.join(u1, "version"), " 2.00\n")
+            _touch(os.path.join(u1, "product"), "xHCI Host Controller\n")
+
+            u2 = os.path.join(root, "bus", "usb", "devices", "usb2")
+            os.makedirs(os.path.join(u2, "2-0-1.0", "usb2-port1"), exist_ok=True)
+            _touch(os.path.join(u2, "speed"), "5000\n")
+            _touch(os.path.join(u2, "version"), " 3.00\n")
+            _touch(os.path.join(u2, "product"), "xHCI Host Controller\n")
+            _touch(os.path.join(u2, "2-0-1.0", "usb2-port1", "usb3_lpm_permit"), "u1_u2\n")
+
+            # Onboard Hub 4-1
+            hub4 = os.path.join(root, "bus", "usb", "devices", "4-1")
+            os.makedirs(hub4, exist_ok=True)
+            _touch(os.path.join(hub4, "idVendor"), "05e3\n")
+            _touch(os.path.join(hub4, "idProduct"), "0608\n")
+            _touch(os.path.join(hub4, "speed"), "480\n")
+            _touch(os.path.join(hub4, "product"), "USB2.0 Hub\n")
+
+            # Storage driver directory
+            os.makedirs(os.path.join(root, "bus", "usb", "drivers", "usb-storage"), exist_ok=True)
+
+            with mock.patch.object(h, "SYS", root), \
+                 mock.patch.object(os.path, "islink", return_value=True), \
+                 mock.patch.object(os, "readlink", side_effect=lambda p: "xhci-hcd" if "xhci" in p else "dwc3"):
+                data = h.collect_usb()
+
+        self.assertTrue(data["xhci"]["present"])
+        self.assertEqual(data["xhci"]["driver"], "xhci-hcd")
+        self.assertTrue(data["dwc3"]["present"])
+        self.assertEqual(data["dwc3"]["dr_mode"], "host")
+        self.assertEqual(data["dwc3"]["driver"], "dwc3")
+        self.assertEqual(data["vbus_power"]["state"], "enabled")
+        self.assertTrue(data["onboard_hub"]["present"])
+        self.assertEqual(data["onboard_hub"]["device"]["idVendor"], "05e3")
+        self.assertTrue(data["storage"]["usb_storage"])
+        self.assertEqual(len(data["root_hubs"]), 2)
+        self.assertEqual(data["verdict"], "READY_FOR_PHYSICAL_VALIDATION")
+
+    def test_absent_usb(self):
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(h, "SYS", root):
+                data = h.collect_usb()
+        self.assertFalse(data["xhci"]["present"])
+        self.assertFalse(data["dwc3"]["present"])
+        self.assertEqual(data["verdict"], "XHCI_NOT_READY")
+
+
 class TestRender(unittest.TestCase):
     def test_nested(self):
         out = "\n".join(h.render({"a": 1, "b": {"c": [1, 2]}}))
@@ -233,6 +304,18 @@ class TestCli(unittest.TestCase):
         self.assertIn("memory", data)
         self.assertIn("zram", data)
         self.assertIn("failed_units", data)
+
+    def test_json_usb(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = h.main(["usb", "--json"])
+        self.assertEqual(rc, 0)
+        data = json.loads(buf.getvalue())
+        self.assertIn("identity", data)
+        self.assertIn("usb", data)
+        self.assertIn("xhci", data["usb"])
+        self.assertIn("root_hubs", data["usb"])
+        self.assertIn("verdict", data["usb"])
 
 
 if __name__ == "__main__":

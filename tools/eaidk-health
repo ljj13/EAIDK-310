@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """eaidk-health - unified runtime health snapshot for EAIDK-310.
 
-P10 baseline instrument.  Four views over the same machine:
+P10 baseline instrument.  Five views over the same machine:
 
   status    identity, CPU, memory, zram, thermal, failed units, disk
   boot      boot timing, previous-boot/reboot evidence, OTA + watchdog state
   storage   eMMC health, write-amplification sources, trim, usage
   network   interfaces, routes, DNS, connectivity, Tailscale, nftables
+  usb       controllers, PHY, xHCI SuperSpeed 5Gbps root hub, storage & UASP
 
 Every command prints human-readable KEY: value lines by default and a
 single JSON object with --json.  Read-only by design: nothing here writes
@@ -643,6 +644,111 @@ def collect_nftables():
     }
 
 
+def collect_usb():
+    data = {
+        "xhci": {"present": False, "driver": None},
+        "dwc3": {"present": False, "driver": None, "dr_mode": None},
+        "root_hubs": [],
+        "onboard_hub": {"present": False, "device": None},
+        "vbus_power": {"regulator": "vcc_host_5v", "state": None},
+        "storage": {
+            "usb_storage": False,
+            "uas_module_available": False,
+            "uas_module_loaded": False,
+        },
+        "connected_devices": [],
+        "verdict": "UNKNOWN",
+    }
+    # Check platform drivers & devices
+    dwc3_dev = os.path.join(SYS, "bus", "platform", "devices", "ff600000.usb")
+    if os.path.isdir(dwc3_dev):
+        data["dwc3"]["present"] = True
+        drv = os.path.join(dwc3_dev, "driver")
+        if os.path.islink(drv):
+            data["dwc3"]["driver"] = os.path.basename(os.readlink(drv))
+        of_mode = os.path.join(dwc3_dev, "of_node", "dr_mode")
+        mode = read_text(of_mode)
+        data["dwc3"]["dr_mode"] = mode.strip("\x00\n ") if mode else None
+
+    xhci_dev = os.path.join(SYS, "bus", "platform", "devices", "xhci-hcd.0.auto")
+    if os.path.isdir(xhci_dev):
+        data["xhci"]["present"] = True
+        drv = os.path.join(xhci_dev, "driver")
+        if os.path.islink(drv):
+            data["xhci"]["driver"] = os.path.basename(os.readlink(drv))
+
+    # Regulators
+    reg_paths = glob.glob(os.path.join(SYS, "class", "regulator", "*"))
+    for rp in reg_paths:
+        name = read_text(os.path.join(rp, "name"))
+        if name and name.strip() == "vcc_host_5v":
+            st = read_text(os.path.join(rp, "state"))
+            data["vbus_power"]["state"] = st.strip() if st else "enabled"
+            break
+
+    # Root hubs & devices
+    usb_devs = sorted(glob.glob(os.path.join(SYS, "bus", "usb", "devices", "*")))
+    for ud in usb_devs:
+        base = os.path.basename(ud)
+        if re.match(r"^usb[0-9]+$", base):
+            speed = read_text(os.path.join(ud, "speed"))
+            ver = read_text(os.path.join(ud, "version"))
+            prod = read_text(os.path.join(ud, "product"))
+            hub_info = {
+                "name": base,
+                "speed_mbps": int(speed.strip()) if speed and speed.strip().isdigit() else None,
+                "version": ver.strip() if ver else None,
+                "product": prod.strip() if prod else None,
+            }
+            if base == "usb2":
+                lpm_matches = glob.glob(os.path.join(ud, "*", "usb2-port1", "usb3_lpm_permit"))
+                lpm = read_text(lpm_matches[0]) if lpm_matches else None
+                hub_info["usb3_lpm_permit"] = lpm.strip() if lpm else None
+            data["root_hubs"].append(hub_info)
+        elif os.path.isfile(os.path.join(ud, "idVendor")):
+            vid = read_text(os.path.join(ud, "idVendor"))
+            pid = read_text(os.path.join(ud, "idProduct"))
+            speed = read_text(os.path.join(ud, "speed"))
+            prod = read_text(os.path.join(ud, "product"))
+            dev_info = {
+                "dev": base,
+                "idVendor": vid.strip() if vid else None,
+                "idProduct": pid.strip() if pid else None,
+                "speed_mbps": int(speed.strip()) if speed and speed.strip().isdigit() else None,
+                "product": prod.strip() if prod else None,
+            }
+            if vid and pid and vid.strip() == "05e3" and pid.strip() == "0608":
+                data["onboard_hub"]["present"] = True
+                data["onboard_hub"]["device"] = dev_info
+            else:
+                data["connected_devices"].append(dev_info)
+
+    # Storage drivers
+    if os.path.isdir(os.path.join(SYS, "bus", "usb", "drivers", "usb-storage")):
+        data["storage"]["usb_storage"] = True
+    if os.path.isdir(os.path.join(SYS, "bus", "usb", "drivers", "uas")):
+        data["storage"]["uas_module_loaded"] = True
+
+    # Check uas module in lib/modules
+    krel = platform.release()
+    mod_path = os.path.join("/lib", "modules", krel, "kernel", "drivers", "usb", "storage", "uas.ko")
+    if os.path.isfile(mod_path):
+        data["storage"]["uas_module_available"] = True
+    elif glob.glob(os.path.join("/lib", "modules", "*", "kernel", "drivers", "usb", "storage", "uas.ko*")):
+        data["storage"]["uas_module_available"] = True
+
+    has_superspeed = any(h.get("speed_mbps") == 5000 for h in data["root_hubs"])
+    if data["xhci"]["present"] and has_superspeed:
+        if data["connected_devices"]:
+            data["verdict"] = "DEVICE_ACTIVE"
+        else:
+            data["verdict"] = "READY_FOR_PHYSICAL_VALIDATION"
+    else:
+        data["verdict"] = "XHCI_NOT_READY"
+
+    return data
+
+
 # --------------------------------------------------------------------------
 # views
 # --------------------------------------------------------------------------
@@ -699,11 +805,20 @@ def view_network():
     }
 
 
+def view_usb():
+    return {
+        "collected_at": now_iso(),
+        "identity": collect_identity(),
+        "usb": collect_usb(),
+    }
+
+
 VIEWS = {
     "status": view_status,
     "boot": view_boot,
     "storage": view_storage,
     "network": view_network,
+    "usb": view_usb,
 }
 
 

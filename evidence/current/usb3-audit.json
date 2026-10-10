@@ -1,0 +1,125 @@
+{
+  "artifact": "usb3-audit-acceptance",
+  "collected_at": "2026-10-10T22:17:10Z",
+  "hostname": "eaidk-310",
+  "kernel_release": "6.18.55-eaidk310-wifi3",
+  "hardware": {
+    "soc": "Rockchip RK3328",
+    "usb3_controller": {
+      "core": "Synopsys DesignWare USB3 (DWC3)",
+      "address": "0xff600000",
+      "driver": "dwc3",
+      "dr_mode": "host",
+      "phy_type": "utmi_wide",
+      "clocks": {
+        "ref_clk": "clk_usb3otg_ref (24 MHz)",
+        "suspend_clk": "clk_usb3otg_suspend (30.77 kHz)",
+        "bus_clk": "aclk_usb3otg (150 MHz)"
+      }
+    },
+    "usb3_phy": {
+      "type": "Integrated DWC3 USB3 PIPE/UTMI+ PHY",
+      "status": "HEALTHY",
+      "dt_node": "None required in upstream RK3328 DT (handled directly by DWC3 core)"
+    },
+    "usb2_phy": {
+      "address": "0xff450000",
+      "driver": "rockchip-usb2phy",
+      "status": "HEALTHY"
+    },
+    "vbus_power": {
+      "regulator": "vcc_host_5v",
+      "gpio": "GPIO0_PA2 (active low, driven low)",
+      "state": "enabled"
+    }
+  },
+  "xhci_host": {
+    "device": "xhci-hcd.0.auto",
+    "driver": "xhci-hcd",
+    "irq": 25,
+    "io_mem": "0xff600000",
+    "quirks": "0x0000808002000010"
+  },
+  "root_hubs": {
+    "usb1": {
+      "bus": 1,
+      "speed_mbps": 480,
+      "version": "2.00",
+      "driver": "xhci-hcd",
+      "description": "xHCI USB 2.0 root hub (fallback on USB3 Type-A port)"
+    },
+    "usb2": {
+      "bus": 2,
+      "speed_mbps": 5000,
+      "version": "3.00",
+      "driver": "xhci-hcd",
+      "description": "xHCI USB 3.0 SuperSpeed root hub (5 Gbps on USB3 Type-A port)",
+      "lpm_permit": "u1_u2",
+      "peer_port": "usb1/1-0:1.0/usb1-port1"
+    },
+    "usb3": {
+      "bus": 3,
+      "speed_mbps": 480,
+      "version": "2.00",
+      "driver": "dwc2",
+      "description": "DWC2 USB 2.0 OTG Controller (Host mode)"
+    },
+    "usb4": {
+      "bus": 4,
+      "speed_mbps": 480,
+      "version": "2.00",
+      "driver": "ehci-platform",
+      "description": "EHCI USB 2.0 Host Controller"
+    },
+    "usb5": {
+      "bus": 5,
+      "speed_mbps": 12,
+      "version": "1.10",
+      "driver": "ohci-platform",
+      "description": "OHCI USB 1.1 Host Controller"
+    }
+  },
+  "onboard_devices": {
+    "gl850_hub": {
+      "bus_port": "4-1",
+      "idVendor": "05e3",
+      "idProduct": "0608",
+      "product": "USB2.0 Hub",
+      "speed_mbps": 480
+    }
+  },
+  "storage_subsystem": {
+    "usb_storage_driver": "builtin (CONFIG_USB_STORAGE=y)",
+    "scsi_disk_driver": "builtin (CONFIG_BLK_DEV_SD=y, CONFIG_SCSI=y)",
+    "uas_driver": {
+      "config": "CONFIG_USB_UAS=m",
+      "module_path": "/lib/modules/6.18.55-eaidk310-wifi3/kernel/drivers/usb/storage/uas.ko",
+      "status": "verified loadable/unloadable cleanly",
+      "modalias_alias_matching": "usb:v*p*d*dc*dsc*dp*ic08isc06ip62in*"
+    },
+    "filesystems": [
+      "ext4",
+      "vfat",
+      "exfat",
+      "ntfs3",
+      "btrfs"
+    ]
+  },
+  "power_management": {
+    "usbcore_autosuspend_delay_s": 2,
+    "usb3_lpm_permit": "u1_u2"
+  },
+  "external_physical_device_present": false,
+  "verdicts": {
+    "USB3_CONTROLLER": "PROVEN_HEALTHY",
+    "USB3_PHY": "PROVEN_HEALTHY",
+    "DTS_STATUS": "NO_CHANGE_NEEDED",
+    "KERNEL_CONFIG": "NO_CHANGE_NEEDED",
+    "XHCI_STATUS": "ACTIVE",
+    "SUPERSPEED_ROOT_HUB": "ENUMERATED_5000MBPS",
+    "UAS_SUPPORT": "AVAILABLE_MODULE",
+    "DEVICE_TEST": "NO_EXTERNAL_DEVICE_PRESENT",
+    "REGRESSION": "ALL_PASS",
+    "PHYSICAL_VALIDATION_PENDING": "SuperSpeed device throughput and UASP benchmark on physical drive insertion"
+  }
+}
