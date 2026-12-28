@@ -56,10 +56,14 @@ Endpoint 127.0.0.1:51819  ── wstunnel client ── IPv6 TCP/443 WSS ── 
 
 ```bash
 sudo eaidk-wg status                       # 后端地址/MTU/握手/计数/策略/服务/失败单元
+sudo eaidk-wg diagnose                     # 主动测 RTT、进程连接、TCP 和证书，板端另列本次启动恢复记录
+sudo eaidk-wg cert-status                  # 板端实时验名，云端验文件；到期不足30天或验证失败退出非零
 sudo eaidk-health wireguard --json         # 健康工具 WireGuard 视图（只返回公钥视图）
 sudo systemctl list-timers wg-eaidk-policy.timer
 sudo eaidk-wg recover                      # 手工触发自愈检查；板端与 guard 同一逻辑
 ```
+
+按需测速需双方有 iperf3（不启用常驻 daemon）。先在云端执行 `sudo eaidk-wg benchmark`，再在板端执行 `sudo eaidk-wg benchmark up` 或 `down`。仅绑定隧道接口及地址 TCP/35215，单次连接，云端45秒超时。每个方向都要重新启动服务端。单流15秒，目标上行2、下行8 Mbps，只做有界链路检查，不代表容量。
 
 期望：板端普通 `curl -4 https://ifconfig.co` 为云端 IPv4；`curl -6 https://ifconfig.co` 仍为校园原生 IPv6；`ip route get 192.168.84.3` 走原 `eth0` gateway；Tailscale 走 `tailscale0`/table 52；主默认路由始终仍是原 DHCP 默认。`curl --interface eth0` 是显式绕过策略的原始校园路径，不作为隧道出口验收。服务器端 `wg show` 只显示板端公钥、endpoint 与计数；`allowed ips` 必须是 `10.66.0.2/32`。
 

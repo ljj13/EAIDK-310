@@ -974,10 +974,26 @@ def view_usb():
     }
 
 
+def wg_diagnostics():
+    if not _is_root():
+        return {"permission_required": True}
+    rc, text = run_cmd(["/usr/local/sbin/eaidk-wg", "diagnose"], timeout=15)
+    result = {"exit_code": rc}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and (key in {"strict_process", "failed_probes", "restart_requests",
+                           "recovery_unix", "recoveries", "last_failure", "tunnel_avg_ms",
+                           "wss_established", "tls_live", "tls_disk", "leaf_expiry",
+                           "ca_expiry", "expiry_warning_30d"} or re.fullmatch(r"tcp_\d+", key)):
+            result[key] = value.strip()
+    return result
+
+
 def view_wireguard():
     return {
         "collected_at": now_iso(),
         "wireguard": collect_wireguard(),
+        "diagnostics": wg_diagnostics(),
         "failed_units": collect_failed_units(),
     }
 

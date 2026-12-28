@@ -6,7 +6,11 @@ set -euo pipefail
 ROLE="$(cat /etc/eaidk-wg/role 2>/dev/null || true)"
 usage() {
   cat <<'EOF'
-Usage: sudo eaidk-wg status|recover|uninstall --yes
+Usage: sudo eaidk-wg COMMAND
+  diagnose          RTT, WSS socket, TLS, recovery and 30-day expiry warnings
+  cert-status       strict live probe on board, check current files on server
+  benchmark         server: one WG-only listener; board: one capped upload
+  benchmark down    board: one capped download (start server again first)
   status            read-only service, peer, transport and fail-open state
   recover           board: restore stopped enabled services/routing when healthy;
                     server: start enabled units and ensure dedicated firewall table
@@ -88,6 +92,76 @@ status() {
   printf 'wstunnel_sha256=%s\n' "$(sha256sum /usr/local/bin/wstunnel | awk '{print $1}')"
 }
 
+cert_status() {
+  local name=${WG_TLS_SERVER_NAME:-eaidk-wg.internal} ca leaf kind pem warn=0
+  if [[ $ROLE == board ]]; then
+    ca=/etc/eaidk-wg/wss-ca.pem
+    if ! leaf=$(timeout 6 openssl s_client -connect "$WG_PUBLIC_ENDPOINT" \
+        -servername "$name" -verify_hostname "$name" -verify_return_error \
+        -CAfile "$ca" -no-CApath -no-CAstore </dev/null 2>/dev/null | openssl x509 2>/dev/null); then
+      echo tls_live=failed-or-unreachable; return 1
+    fi
+    echo tls_live=verified
+  else
+    ca=/etc/eaidk-wg/pki/issuer/ca.pem
+    if ! openssl verify -trusted "$ca" -purpose sslserver -verify_hostname "$name" "$WG_TLS_CERT" >/dev/null; then
+      echo tls_disk=invalid; return 1
+    fi
+    leaf=$(openssl x509 -in "$WG_TLS_CERT") || return 1
+    echo tls_disk=verified
+  fi
+  for kind in leaf ca; do
+    pem=$leaf
+    if [[ $kind == ca ]]; then pem=$(openssl x509 -in "$ca") || return 1; fi
+    printf '%s_expiry=%s\n' "$kind" "$(openssl x509 -noout -enddate <<<"$pem" | cut -d= -f2-)"
+    if ! openssl x509 -noout -checkend 2592000 <<<"$pem" >/dev/null; then warn=1; fi
+  done
+  echo "expiry_warning_30d=$warn"
+  return "$warn"
+}
+
+diagnose() {
+  local pid strict=false peer=${WG_GATEWAY:-10.66.0.1} rtt state=/run/eaidk-wg/guard.state
+  local failures last attempts recovered count cause
+  export LC_ALL=C
+  pid=$(systemctl show wg-eaidk-wstunnel -p MainPID --value)
+  if [[ $ROLE == board ]]; then
+    if [[ $pid =~ ^[1-9][0-9]*$ ]] && grep -zFxq -- '--tls-verify-certificate' "/proc/$pid/cmdline" &&
+        grep -zFxq 'SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem' "/proc/$pid/environ" &&
+        grep -zFxq 'SSL_CERT_DIR=/etc/eaidk-wg/empty-trust' "/proc/$pid/environ" &&
+        grep -zFxq "${WG_TLS_SERVER_NAME:-eaidk-wg.internal}" "/proc/$pid/cmdline"; then strict=true; fi
+    echo "strict_process=$strict"
+    if [[ -s $state ]]; then
+      read -r failures last attempts recovered count cause < "$state"
+      printf 'failed_probes=%s\nrestart_requests=%s\nrecovery_unix=%s\nrecoveries=%s\nlast_failure=%s\n' "$failures" "$attempts" "$recovered" "$count" "$cause"
+    fi
+  else
+    peer=${WG_BOARD_ADDRESS:-10.66.0.2}; peer=${peer%%/*}
+  fi
+  rtt=$(ping -4 -nq -c2 -i.3 -W2 -I "$IFACE" "$peer" 2>/dev/null | awk -F/ '/^rtt / {print $5}') || rtt=
+  echo "tunnel_avg_ms=${rtt:-unavailable}"
+  ss -Htin6pO state established | awk -v id="pid=$pid," '
+    index($0,id) {n++; printf "tcp_%d=",n; for(i=1;i<=NF;i++) if ($i ~ /^(cubic$|bbr$|reno$|rtt:|cwnd:|mss:|retrans:|bytes_retrans:|snd_wnd:)/) printf "%s ",$i; print ""}
+    END {print "wss_established=" n+0}'
+  cert_status
+}
+
+benchmark() {
+  local addr=${WG_ADDRESS%%/*} target=${WG_GATEWAY:-10.66.0.1} rate=2M
+  local -a reverse=(-w 32K)
+  command -v iperf3 >/dev/null || die 'install iperf3 without enabling the daemon'
+  [[ -n $addr ]] || die 'missing WG_ADDRESS'
+  if [[ $ROLE == server ]]; then
+    [[ $# == 0 ]] || die 'server takes no arguments'
+    timeout -k 2 45 iperf3 -s -1 -4 -B "$addr" --bind-dev "$IFACE" -p 35215 \
+      --server-bitrate-limit 10M/5 --server-max-duration 16
+  else
+    case ${1:-up} in up) ;; down) rate=8M; reverse=(-R) ;; *) die 'use up or down' ;; esac
+    timeout -k 2 25 iperf3 -4 -c "$target" -B "$addr" --bind-dev "$IFACE" -p 35215 \
+      -t 15 -l 4K -b "$rate" "${reverse[@]}"
+  fi
+}
+
 recover() {
   if [[ "$ROLE" == board ]]; then
     /usr/local/sbin/wg-eaidk-policy.sh guard
@@ -158,6 +232,9 @@ uninstall() {
 
 case "${1:-}" in
   status) status ;;
+  diagnose) diagnose ;;
+  cert-status) cert_status ;;
+  benchmark) shift; benchmark "$@" ;;
   recover) recover ;;
   uninstall) uninstall "${2:-}" ;;
   -h|--help|help) usage ;;

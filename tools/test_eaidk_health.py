@@ -369,6 +369,18 @@ class TestWireGuardCollect(unittest.TestCase):
                 mock.patch.object(h, "_is_root", return_value=True):
             return h.collect_wireguard(now=self.NOW)
 
+    def test_diagnostics_allowlist_and_expiry(self):
+        sample = 'leaf_expiry=tomorrow\nexpiry_warning_30d=1\ntcp_1=cubic cwnd:3\nother=redacted'
+        with mock.patch.object(h, '_is_root', return_value=True), \
+                mock.patch.object(h, 'run_cmd', return_value=(1, sample)):
+            self.assertEqual(h.wg_diagnostics(), {'exit_code': 1, 'leaf_expiry': 'tomorrow',
+                             'expiry_warning_30d': '1', 'tcp_1': 'cubic cwnd:3'})
+
+    def test_unprivileged_diagnostics_do_not_probe(self):
+        with mock.patch.object(h, '_is_root', return_value=False), mock.patch.object(h, 'run_cmd') as run:
+            self.assertEqual(h.wg_diagnostics(), {'permission_required': True})
+            run.assert_not_called()
+
     def test_active_egress_with_fresh_handshake(self):
         data = self._collect()
         self.assertTrue(data["available"])
