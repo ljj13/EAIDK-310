@@ -993,16 +993,158 @@ def _prune_staging(args, state):
     return finish(removed, freed)
 
 
+def parse_menu(text, strict=False):
+    default = entry = None
+    entries = {}
+    for line in text.splitlines():
+        parts = line.strip().split(None, 1)
+        if not parts or parts[0].startswith('#'):
+            continue
+        key = parts[0].upper()
+        if len(parts) != 2:
+            raise ValueError(f'missing value for {key}')
+        value = parts[1]
+        if key == 'DEFAULT' and default is None:
+            default = value
+        elif key == 'LABEL' and value not in entries:
+            entry = entries[value] = {}
+        elif key in ('LINUX', 'FDT', 'INITRD', 'APPEND'):
+            if entry is None or key in entry:
+                raise ValueError(f'ambiguous {key}')
+            entry[key] = value
+        elif key in ('LABEL', 'DEFAULT') or (strict and key not in ('MENU', 'TIMEOUT')):
+            raise ValueError(f'duplicate or unsupported directive {key}')
+    if strict and default not in entries:
+        raise ValueError('unresolved DEFAULT')
+    return default, entries
+
+
+KERNEL_ID = re.compile(r'6\.\d+\.\d+-eaidk310-[a-zA-Z0-9][a-zA-Z0-9._+-]*')
+
+
+def checked_path(root, name):
+    if not re.fullmatch(r'[A-Za-z0-9_+.@/-]+', name) or any(
+            part in ('', '.', '..') for part in name.split('/')):
+        raise ValueError(f'unsafe relative path: {name}')
+    path = root
+    if root.is_symlink():
+        raise ValueError(f'symlink root: {root}')
+    for part in name.split('/'):
+        path = path / part
+        if path.is_symlink():
+            raise ValueError(f'symlink: {path}')
+    return path
+
+
+def audit_modules(tree):
+    deps = checked_path(tree, 'modules.dep')
+    if not deps.is_file():
+        raise ValueError(f'missing {deps}')
+    names, required = set(), set()
+    for line in deps.read_text().splitlines():
+        name, sep, refs = line.partition(':')
+        if not sep or not name or name in names:
+            raise ValueError(f'invalid {deps}: {name}')
+        names.add(name)
+        required.update(refs.split())
+    if not names or required - names:
+        raise ValueError(f'empty or incomplete dependency index: {deps}')
+    for name in sorted(names):
+        path = checked_path(tree, name)
+        if not re.search(r'\.ko(?:\.(?:xz|gz|zst))?$', name) or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f'invalid or missing module: {path}')
+    return len(names)
+
+
+def kernel_inventory(boot, modules, state, running):
+    roles, entries, files, counts = {}, [], {}, {}
+    def protect(release, role):
+        if not KERNEL_ID.fullmatch(release):
+            raise ValueError(f'unknown kernel identity: {release}')
+        roles.setdefault(release, []).append(role)
+
+    protect(running, 'RUNNING')
+    if state.file.is_symlink() or not state.file.is_file():
+        raise ValueError('missing or unsafe OTA state')
+    data = json.loads(state.file.read_text())
+    if not isinstance(data, dict) or data.get('state') not in STATES:
+        raise ValueError('unknown OTA state')
+    for field in ('release', 'previous_release'):
+        if data.get(field):
+            protect(data[field], 'STATE:' + field)
+    menu = checked_path(boot, 'extlinux/extlinux.conf')
+    canonical = []
+    stable = candidate = None
+    for conf in sorted(set(menu.parent.glob('*.conf')) | {menu}):
+        if conf.is_symlink() or not conf.is_file():
+            raise ValueError(f'unsafe or missing menu: {conf}')
+        default, labels = parse_menu(conf.read_text(), strict=True)
+        for label, fields in labels.items():
+            if set(fields) != {'LINUX', 'FDT', 'INITRD', 'APPEND'}:
+                raise ValueError(f'incomplete entry {label}')
+            image = fields['LINUX']
+            rescue = image.startswith('/rescue/') and image.endswith('/Image')
+            release = image.split('/')[2] if rescue else image.removeprefix('/Image-')
+            protect(release, f'{conf.name}:{label}')
+            prefix = f'/rescue/{release}/'
+            if image != (prefix+'Image' if rescue else '/Image-'+release) or fields['INITRD'] != (
+                    prefix+'uInitrd' if rescue else '/uInitrd-'+release):
+                raise ValueError(f'image/initrd mismatch: {label}')
+            if rescue:
+                if not fields['FDT'].startswith(prefix):
+                    raise ValueError('non-independent rescue FDT')
+                protect(release, 'RESCUE')
+            if conf == menu:
+                if label == default:
+                    stable = release
+                    protect(release, 'STABLE')
+                if not rescue and label == 'rockchip-kernel-' + release:
+                    canonical.append(release)
+            elif conf.name == 'extlinux-candidate.conf' and label == default:
+                candidate = release
+                protect(release, 'CANDIDATE')
+            refs = [fields[key] for key in ('LINUX', 'INITRD', 'FDT')]
+            for ref in refs:
+                path = checked_path(boot, ref.removeprefix('/'))
+                if not ref.startswith('/') or not path.is_file() or not path.stat().st_size:
+                    raise ValueError(f'missing or invalid boot file: {ref}')
+                if ref not in files:
+                    files[ref] = sha256_file(path)
+            entries.append(dict(menu=conf.name, label=label, release=release, refs=refs))
+    # Promotion appends canonical labels. Experimental aliases are not predecessors.
+    if stable in canonical and canonical.index(stable) > 0:
+        protect(canonical[canonical.index(stable)-1], 'PREVIOUS')
+    if data['state'] == 'ARMED':
+        if not candidate or candidate != data.get('release'):
+            raise ValueError('armed candidate mismatch')
+        protect(candidate, 'ARMED')
+    for release in {running} | {e['release'] for e in entries}:
+        counts[release] = audit_modules(checked_path(modules, release))
+    installed = sorted(p.name for p in modules.iterdir() if KERNEL_ID.fullmatch(p.name))
+    return dict(ok=True, running=running, stable=stable, state=data['state'],
+                installed=installed, protected=roles, entries=entries,
+                boot_sha256=files, module_counts=counts,
+                available_bytes=dict(boot=shutil.disk_usage(boot).free,
+                                     modules=shutil.disk_usage(modules).free))
+
+
+def cmd_inventory(args):
+    try:
+        result = kernel_inventory(pathlib.Path(args.boot_dir), pathlib.Path(args.modules_dir),
+                                  StateStore(pathlib.Path(args.state_dir)), os.uname().release)
+    except (OSError, ValueError, TypeError) as exc:
+        result = dict(ok=False, error=str(exc))
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return EXIT_OK if result['ok'] else EXIT_ERROR
+
+
 def current_default_entry(boot_dir: pathlib.Path) -> dict:
     """Parse the current default extlinux entry (label + APPEND line)."""
     conf = boot_dir / "extlinux" / "extlinux.conf"
     text = conf.read_text(encoding="utf-8")
-    default = next((ln.split(None, 1)[1].strip() for ln in text.splitlines()
-                    if ln.startswith("default ")), None)
-    append = next((ln.split(None, 1)[1].strip() for ln in text.splitlines()
-                   if ln.strip().startswith("APPEND ")), None)
-    labels = [ln.split(None, 1)[1].strip() for ln in text.splitlines()
-              if ln.strip().startswith("label ")]
+    default, entries = parse_menu(text)
+    append = entries.get(default, {}).get('APPEND')
+    labels = list(entries)
     return {"conf": str(conf), "text": text, "default": default,
             "append": append, "labels": labels}
 
@@ -1948,6 +2090,7 @@ def build_parser() -> argparse.ArgumentParser:
     stg = sub.add_parser("stage", help="verify + atomically stage into the state dir")
     stg.add_argument("bundle")
 
+    sub.add_parser("inventory", aliases=['audit'], help="audit live boot references and module dependencies")
     sub.add_parser("status", help="show state machine + staged releases")
     sub.add_parser("history", help="show state transition history")
     prune = sub.add_parser("prune-staging",
@@ -1999,6 +2142,7 @@ def main(argv=None) -> int:
     "install-candidate-hang-test": cmd_install_candidate_hang_test,
     "install-trial-feed": cmd_install_trial_feed,
         "inspect": cmd_inspect, "verify": cmd_verify, "stage": cmd_stage,
+        "inventory": cmd_inventory, "audit": cmd_inventory,
         "status": cmd_status, "history": cmd_history,
         "prune-staging": cmd_prune_staging,
         "plan-install": cmd_plan_install, "install-candidate": cmd_install_candidate,
