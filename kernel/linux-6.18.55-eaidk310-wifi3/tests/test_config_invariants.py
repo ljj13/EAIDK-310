@@ -116,6 +116,7 @@ class KernelConfigInvariantTests(unittest.TestCase):
             import kernel_artifacts
         finally:
             sys.path.pop(0)
+        expected = kernel_artifacts.check_config(CONFIG).get("accepted_renames", {})
         reduced = "\n".join(
             line
             for line in CONFIG.read_text(encoding="utf-8").splitlines()
@@ -126,7 +127,8 @@ class KernelConfigInvariantTests(unittest.TestCase):
             path.write_text(reduced, encoding="utf-8")
 
             original = kernel_artifacts.CONFIG_ALIASES
-            kernel_artifacts.CONFIG_ALIASES = {}
+            kernel_artifacts.CONFIG_ALIASES = dict(original)
+            kernel_artifacts.CONFIG_ALIASES.pop("CONFIG_INET", None)
             try:
                 # Without an audited alias the missing symbol must fail.
                 try:
@@ -136,10 +138,10 @@ class KernelConfigInvariantTests(unittest.TestCase):
                 else:
                     raise AssertionError("expected gate failure without alias")
                 # With an audited rename the successor is accepted and reported.
-                kernel_artifacts.CONFIG_ALIASES = {"CONFIG_INET": ("CONFIG_IPV6",)}
+                kernel_artifacts.CONFIG_ALIASES["CONFIG_INET"] = ("CONFIG_IPV6",)
                 report = kernel_artifacts.check_config(path)
                 self.assertEqual(
-                    report["accepted_renames"], {"CONFIG_INET": "CONFIG_IPV6"}
+                    report["accepted_renames"], {**expected, "CONFIG_INET": "CONFIG_IPV6"}
                 )
             finally:
                 kernel_artifacts.CONFIG_ALIASES = original

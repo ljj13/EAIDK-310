@@ -1,0 +1,30 @@
+{
+  "kernel_version": "6.18.71",
+  "kernel_release": "6.18.71-eaidk310-wifi3",
+  "board_dtb": "rk3328-eaidk-310.dtb",
+  "bundle_dtb_name": "rk3328-eaidk-310-6.18.71-wifi3.dtb",
+  "bundle_name": "eaidk310-linux-6.18.71-eaidk310-wifi3",
+  "append_line": "root=UUID=781e1dc3-166b-46e9-8578-4b9c003d7305 rootwait rootfstype=ext4 net.ifnames=0 earlycon console=ttyS2,1500000n8 console=tty1 consoleblank=0 loglevel=4",
+  "uimage_name": "initramfs-6.18.71-wifi3",
+  "initramfs_source_date_epoch": 1788352262,
+  "initramfs": {
+    "suite": "trixie",
+    "arch": "arm64",
+    "variant": "minbase",
+    "packages": [
+      "initramfs-tools-core",
+      "kmod",
+      "busybox",
+      "zstd"
+    ],
+    "mirror": "https://deb.debian.org/debian",
+    "security_mirror": "https://security.debian.org/debian-security"
+  },
+  "stable_baseline": [
+    "1de56e8177f45c3c04468b0c297d9aa4bc0994d69e985d8935b9167bf4a237b8  boot/Image-6.18.55-eaidk310-wifi3",
+    "9a80cb3d6310ff75545e5dac4d4adc279776a4a37aade4c549fe862fc2ebe27f  boot/uInitrd-6.18.55-eaidk310-wifi3",
+    "f0747631d7f0b24bd0637508fa3e7ef3bfd42bc908e1a6925db2298389b5d1fc  boot/dtb/rockchip/rk3328-eaidk-310-6.18.55-wifi3.dtb",
+    "bd11217257be511ce86677ea870a1ed2f1b851226378c34d89a1886f6a75c68c  boot/extlinux/extlinux.conf"
+  ],
+  "engine": "wifi3-v1"
+}

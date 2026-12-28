@@ -1088,6 +1088,48 @@ class Engine:
                     raise Fail(f"resume: recorded artifact {stage}/{name} drifted "
                                f"({actual[:12]} != {artifact['sha256'][:12]})")
 
+    def render_inputs(self) -> None:
+        """Adapt the reviewed wifi3 helpers inside this run only, never in Git."""
+        import re
+        if 'engine' not in self.meta:
+            return
+        version = self.meta['kernel_version']
+        if (self.meta['engine'] != 'wifi3-v1' or not re.fullmatch(r'6\.18\.[0-9]+', version)
+                or self.release != version + '-eaidk310-wifi3' or self.version != self.release):
+            raise Fail('inconsistent wifi3 engine metadata')
+        template = self.repo / 'kernel/linux-6.18.55-eaidk310-wifi3'
+        dest = self.run_dir / 'inputs'
+        files = ['tools/kernel_artifacts.py', 'scripts/deploy-rescue-tf.sh',
+                 'scripts/install-board-inputs.sh', 'tests/test_config_invariants.py',
+                 'tests/test_dts_invariants.py', 'initramfs/modules', 'initramfs/initramfs.conf',
+                 'patches/0001-arm64-dts-rockchip-register-eaidk310.patch']
+        sources = {name: template / name for name in files}
+        for name in ['source-lock.json', 'release-metadata.json', 'dts/rk3328-eaidk-310.dts',
+                     f'config/eaidk310-{version}-wifi3.config']:
+            sources[name] = self.release_dir / name
+        for name, source in sources.items():
+            data = source.read_bytes()
+            if name.endswith(('.py', '.sh')):
+                text = data.decode().replace('6.18.55', version)
+                if name == 'scripts/deploy-rescue-tf.sh':
+                    for old, new in [('boot/Image', 'boot/Image-6.18.55-eaidk310-wifi3'),
+                                     ('boot/uInitrd', 'boot/uInitrd-6.18.55-eaidk310-wifi3'),
+                                     ('boot/dtb/rockchip/rk3328-eaidk-310.dtb',
+                                      'boot/dtb/rockchip/rk3328-eaidk-310-6.18.55-wifi3.dtb')]:
+                        text, n = re.subn(re.escape(old) + r'(?=["| ;])', new, text)
+                        if n != 3:
+                            raise Fail(f'unexpected baseline references: {old}: {n}')
+                data = text.encode()
+            target = dest / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists() and target.read_bytes() != data:
+                raise Fail(f'input changed since initial run: {name}; start a new run')
+            if not target.exists():
+                target.write_bytes(data)
+                if name.endswith('.sh'):
+                    target.chmod(0o755)
+        self.release_dir = dest
+
     def run_pipeline(self, args: argparse.Namespace) -> int:
         self.run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") \
             + uuid.uuid4().hex[:8]
@@ -1116,6 +1158,7 @@ class Engine:
 
         phase = args.stage
         try:
+            self.render_inputs()
             if phase in ("all", "prepare"):
                 if "INIT" not in self.state["stages"]:
                     self.stage_init()
