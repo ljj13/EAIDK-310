@@ -296,13 +296,16 @@ def now_iso() -> str:
 def atomic_write(path: pathlib.Path, data: str, mode: int = 0o644) -> None:
     """tmp + fsync + rename write. Never leaves partial files."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(data)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.ota-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            fh.write(data)
+            fh.flush()
+            os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        pathlib.Path(tmp).unlink(missing_ok=True)
     dirfd = os.open(str(path.parent), os.O_DIRECTORY)
     try:
         os.fsync(dirfd)
@@ -1138,6 +1141,132 @@ def cmd_inventory(args):
     return EXIT_OK if result['ok'] else EXIT_ERROR
 
 
+def retirement_plan(graph, release, menu, modules):
+    label = 'rockchip-kernel-' + release
+    roles = graph['protected']
+    if roles.get(release) != ['extlinux.conf:' + label]:
+        reasons = ', '.join(roles.get(release, [])) or 'unknown release'
+        raise ValueError(f'only a single obsolete canonical entry may be retired: {reasons}')
+    default, labels = parse_menu(menu, strict=True)
+    stable = graph['stable']
+    if (graph['state'] != 'COMMITTED' or stable != graph['running'] or
+            default != 'rockchip-kernel-' + stable or
+            not {'STABLE', 'STATE:release', 'CANDIDATE'} <= set(roles[stable])):
+        raise ValueError('running/default/candidate/committed mismatch')
+    for role in ('PREVIOUS', 'RESCUE'):
+        if not any(role in reasons and r != stable and any(
+                e['menu'] == 'extlinux.conf' and e['release'] == r for e in graph['entries'])
+                for r, reasons in roles.items()):
+            raise ValueError('missing independent ' + role)
+    canonical = [e['release'] for e in graph['entries'] if e['menu'] == 'extlinux.conf'
+                 and e['label'] == 'rockchip-kernel-' + e['release']]
+    if canonical[-1] != stable or release not in canonical[:-2]:
+        raise ValueError('ambiguous rotation order')
+    retained = {p for e in graph['entries'] if e['release'] != release for p in e['refs']}
+    refs = next(e['refs'] for e in graph['entries'] if e['release'] == release)
+    version, variant = release.split('-eaidk310-')
+    if refs[2] not in retained and refs[2] not in {
+            '/dtb/rockchip/rk3328-eaidk-310-' + suffix + '.dtb'
+            for suffix in (release, version, version+'-'+variant)}:
+        raise ValueError('unknown DTB ownership')
+    tree = checked_path(modules, release)
+    marker = checked_path(tree, '.eaidk-ota-installed').read_text().replace('\\n', '\n')
+    if not re.fullmatch('release='+re.escape(release)+r'\nbundle=[0-9a-f]{64}\n?', marker):
+        raise ValueError('invalid installation marker')
+    indexed = {line.split(':')[0] for line in (tree/'modules.dep').read_text().splitlines()}
+    for path in [tree, *tree.rglob('*')]:
+        if path.is_symlink() or path.is_mount() or not (path.is_file() or path.is_dir()):
+            raise ValueError(f'unsafe module path {path}')
+        if path.is_file() and path.relative_to(tree).as_posix() not in indexed and not (
+                path.parent == tree and (path.name == '.eaidk-ota-installed' or
+                                         re.fullmatch(r'modules\.[a-z.]+', path.name))):
+            raise ValueError(f'unmanaged module file {path}')
+    # Remove directives only; never discard a global directive or another stanza.
+    output, skip = [], False
+    for line in menu.splitlines(keepends=True):
+        words = line.strip().split(None, 1)
+        if words and words[0].upper() == 'LABEL':
+            skip = words[1] == label
+        if skip and words and words[0].upper() in ('LABEL','LINUX','INITRD','FDT','APPEND'):
+            continue
+        output.append(line)
+    text = ''.join(output)
+    del labels[label]
+    if parse_menu(text, strict=True) != (default, labels):
+        raise ValueError('menu change exceeds requested scope')
+    return text, sorted(set(refs) - retained)
+
+
+def boot_id():
+    return pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
+def retirement_gate(data, raw, current):
+    prior = data.get('commit_boot_id')
+    if not prior or prior == current or not re.fullmatch('[0-9a-f-]{36}', str(prior)):
+        raise ValueError('post-commit normal reboot required')
+    if (raw.get('fail_closed') is not False or raw.get('selected') not in (0, 1) or
+            raw.get('bootcount') != 0 or raw.get('upgrade_available') != 0 or
+            len(raw.get('records', [])) != 2 or not all(r.get('usable') for r in raw['records'])):
+        raise ValueError('RAW not redundant and committed')
+
+
+def cmd_prune_kernels(args):
+    boot, modules = pathlib.Path(args.boot_dir), pathlib.Path(args.modules_dir)
+    store = StateStore(pathlib.Path(args.state_dir))
+    running = os.uname().release
+    def audit():
+        return kernel_inventory(boot, modules, store, running)
+    graph = audit()
+    if not args.release:
+        if args.yes:
+            raise ValueError('explicit release required')
+        print(json.dumps(graph, indent=2))
+        return EXIT_OK
+    target = args.release
+    conf = checked_path(boot, 'extlinux/extlinux.conf')
+    original = conf.read_text()
+    text, refs = retirement_plan(graph, target, original, modules)
+    plan = dict(release=target, unlink=refs, modules=str(modules/target),
+                protected=graph['protected'], dry_run=not args.yes)
+    if not args.yes:
+        print(json.dumps(plan, indent=2))
+        return EXIT_OK
+    backend, refusal = _backend_or_refusal(args)
+    if refusal is not None:
+        return refusal
+    if not isinstance(backend, RawBootstateBackend) or not shutil.rmtree.avoids_symlink_attacks:
+        raise ValueError('RAW and fd-safe deletion required')
+    retirement_gate(store.read(), backend.inspect(), boot_id())
+    if conf.read_text() != original:
+        raise ValueError('menu changed')
+    atomic_write(conf, text)
+    try:
+        after = audit()
+        if (conf.read_text() != text or target in after['protected'] or
+                after['boot_sha256'] != {p:h for p,h in graph['boot_sha256'].items() if p not in refs}):
+            raise ValueError('unexpected remaining references')
+        retirement_gate(store.read(), backend.inspect(), boot_id())
+        for ref in refs:
+            if sha256_file(checked_path(boot, ref[1:])) != graph['boot_sha256'][ref]:
+                raise ValueError('boot file changed')
+    except Exception:
+        atomic_write(conf, original)
+        raise
+    # From here a power loss can leave unused files, never dangling references.
+    for ref in refs:
+        checked_path(boot, ref[1:]).unlink()
+    shutil.rmtree(checked_path(modules, target))
+    final = audit()
+    if target in final['installed'] or final['boot_sha256'] != after['boot_sha256']:
+        raise ValueError('post-retirement verification failed')
+    retirement_gate(store.read(), backend.inspect(), boot_id())
+    atomic_write(checked_path(store.history, 'retired-'+target+'-'+boot_id()+'.json'),
+                 json.dumps(plan, indent=2)+'\n')
+    print(json.dumps(plan, indent=2))
+    return EXIT_OK
+
+
 def current_default_entry(boot_dir: pathlib.Path) -> dict:
     """Parse the current default extlinux entry (label + APPEND line)."""
     conf = boot_dir / "extlinux" / "extlinux.conf"
@@ -1965,7 +2094,7 @@ def cmd_commit(args) -> int:
     state.write("COMMITTED", release=data.get("release"),
                 bundle_sha256=data.get("bundle_sha256"),
                 backend=backend.name, bootstate=bootstate,
-                promoted_default=promoted,
+                promoted_default=promoted, commit_boot_id=boot_id(),
                 note="bootcount cleared: candidate is the new stable default")
     print(f"candidate committed via {backend.name}; "
           f"extlinux default -> {promoted}; "
@@ -2136,6 +2265,9 @@ def build_parser() -> argparse.ArgumentParser:
     stg.add_argument("bundle")
 
     sub.add_parser("inventory", aliases=['audit'], help="audit live boot references and module dependencies")
+    retire = sub.add_parser('prune-kernels', help='retire one obsolete canonical kernel after normal reboot')
+    retire.add_argument('release', nargs='?')
+    retire.add_argument('--yes', action='store_true', help='apply with local authorization')
     sub.add_parser("status", help="show state machine + staged releases")
     sub.add_parser("history", help="show state transition history")
     prune = sub.add_parser("prune-staging",
@@ -2188,6 +2320,7 @@ def main(argv=None) -> int:
     "install-trial-feed": cmd_install_trial_feed,
         "inspect": cmd_inspect, "verify": cmd_verify, "stage": cmd_stage,
         "inventory": cmd_inventory, "audit": cmd_inventory,
+        "prune-kernels": cmd_prune_kernels,
         "status": cmd_status, "history": cmd_history,
         "prune-staging": cmd_prune_staging,
         "plan-install": cmd_plan_install, "install-candidate": cmd_install_candidate,
@@ -2195,13 +2328,13 @@ def main(argv=None) -> int:
         "try": cmd_try, "arm": cmd_arm, "commit": cmd_commit, "rollback": cmd_rollback,
     }
     try:
-        if args.command in ('install-candidate', 'install-candidate-hang-test',
+        if (args.command == 'prune-kernels' and args.yes) or args.command in ('install-candidate', 'install-candidate-hang-test',
                             'try', 'arm', 'commit', 'rollback', 'health'):
             store = StateStore(pathlib.Path(args.state_dir))
             with store.Lock(store.lockpath):
                 return handlers[args.command](args)
         return handlers[args.command](args)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, BackendError) as exc:
         return fail_exit(EXIT_ERROR, f'{args.command}: {exc}')
 
 
