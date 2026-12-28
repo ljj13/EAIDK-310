@@ -348,17 +348,23 @@ def check_no_extra_files(entries: list[dict]) -> list[str]:
 
 def check_linux_dts_family(entries: list[dict]) -> list[str]:
     errors: list[str] = []
-    mirror = next(
-        (e for e in entries if e.get("component") == "linux" and e.get("method") == "repo-canonical"),
-        None,
-    )
-    if mirror is None:
+    mirrors = {e['source_path']: e for e in entries if e.get('component') == 'linux'
+               and e.get('method') == 'repo-canonical' and 'source_path' in e}
+    legacy = next((key for key, e in mirrors.items() if e['mirror_path'] ==
+                   'custom-src/linux/arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts'), None)
+    candidate = 'kernel/linux-6.18.71-eaidk310-wifi3/dts/rk3328-eaidk-310.dts'
+    if legacy not in mirrors:
         return ["manifest.json has no linux board-DTS entry"]
-    expected = (ROOT / mirror["mirror_path"]).read_bytes()
     trees = sorted(ROOT.glob("kernel/linux-*/dts/rk3328-eaidk-310.dts"))
     if not trees:
         return ["no kernel/linux-*/dts/rk3328-eaidk-310.dts build inputs found"]
     for tree in trees:
+        key = candidate if tree.relative_to(ROOT).as_posix() == candidate else legacy
+        if key not in mirrors:
+            errors.append(f'missing canonical DTS mirror for {key}')
+            continue
+        mirror = mirrors[key]
+        expected = (ROOT / mirror['mirror_path']).read_bytes()
         if tree.read_bytes() != expected:
             errors.append(
                 f"MIRROR_DRIFT:\n  custom-src: {mirror['mirror_path']}\n"
@@ -409,7 +415,7 @@ def check_tier1() -> tuple[bool, list[str]]:
     print(f"  patch-body byte compare: {patch_body_count} mirrors checked against patch hunks")
     if not errors:
         trees = len(sorted(ROOT.glob('kernel/linux-*/dts/rk3328-eaidk-310.dts')))
-        print(f"  kernel board DTS equality: {trees} kernel trees + mirror byte-identical")
+        print(f"  kernel board DTS equality: {trees} kernel trees byte-identical to assigned mirrors")
     for err in errors:
         print(f"  {err}")
     return not errors, errors
@@ -419,11 +425,48 @@ def check_tier1() -> tuple[bool, list[str]]:
 # tier 2: full patched-tree comparison (requires materialized upstream)
 # --------------------------------------------------------------------------
 
+def check_linux_runs(entries: list[dict], runs: str) -> tuple[bool, list[str]]:
+    """Linux uses signed archives, not git commits. Match each canonical input to a P7 run."""
+    import runpy
+    engine = runpy.run_path(str(Path(__file__).with_name('release-kernel.py')))
+    errors = []
+    pending = {e['source_path']: e for e in entries}
+    for run in runs.split(os.pathsep):
+        try:
+            root = Path(run)
+            stages = json.loads((root / 'state.json').read_bytes())['stages']
+            if any(stages[s]['status'] != 'PASS' for s in ('SOURCE_VERIFIED', 'PATCHED', 'BUILT')):
+                raise ValueError('incomplete P7 run')
+            records = stages['SOURCE_VERIFIED']['records']
+            archive = Path(stages['SOURCE_VERIFIED']['artifacts']['archive']['path'])
+            if engine['sha256_file'](archive) != records['archive_sha256']:
+                raise ValueError('archive drift')
+            tree = root / 'source/linux'
+            if engine['tree_digest'](tree, engine['PATCHED_TREE_FILES']) != stages['PATCHED']['records']['patched_tree_digest']:
+                raise ValueError('patched tree drift')
+            for key, entry in list(pending.items()):
+                lock = json.loads(((ROOT / key).parents[1] / 'source-lock.json').read_bytes())
+                if all(records[k] == lock[k] for k in ('archive_sha256', 'signer_fingerprint')):
+                    if (tree / entry['upstream_path']).read_bytes() != (ROOT / entry['mirror_path']).read_bytes():
+                        raise ValueError(f'MIRROR_DRIFT: {key}')
+                    del pending[key]
+                    break
+            else:
+                raise ValueError('no matching canonical lock')
+        except (KeyError, ValueError, OSError) as exc:
+            errors.append(f'{run}: {exc}')
+    errors.extend(f'missing P7 run for {key}' for key in pending)
+    print('tier 2 [linux]:', errors or f'OK ({len(entries)} signed-source P7 trees)')
+    return not errors, errors
+
+
 def check_tier2_component(component: str, entries: list[dict]) -> tuple[bool, list[str]]:
     errors: list[str] = []
     mine = [e for e in entries if e.get("component") == component]
     if not mine:
         return True, []
+    if component == 'linux' and os.environ.get('EAIDK310_P7_RUNS'):
+        return check_linux_runs(mine, os.environ['EAIDK310_P7_RUNS'])
     ws = find_workspace(component)
     if ws is None:
         print(f"tier 2 [{component}]: SKIP_FULL_SOURCE_COMPARE({component}): workspace-unavailable")

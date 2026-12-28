@@ -173,6 +173,20 @@ class CustomSourceVerifyTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("build input" in e for e in errors), errors)
 
+    def test_candidate_requires_its_own_exact_mirror(self):
+        entries = json.loads(self.tool.MANIFEST_PATH.read_bytes())['entries']
+        key = 'kernel/linux-6.18.71-eaidk310-wifi3/dts/rk3328-eaidk-310.dts'
+        path = self.root / key
+        path.parent.mkdir(parents=True)
+        path.write_bytes(BOARD_DTS)
+        self.assertTrue(self.tool.check_linux_dts_family(entries))
+        mirror = 'custom-src/linux/wifi3-hdmi/rk3328-eaidk-310.dts'
+        self.write_mirror(mirror, BOARD_DTS + b'// HDMI\n')
+        entries.append(dict(entries[-1], source_path=key, mirror_path=mirror))
+        self.assertTrue(self.tool.check_linux_dts_family(entries))
+        path.write_bytes(BOARD_DTS + b'// HDMI\n')
+        self.assertEqual(self.tool.check_linux_dts_family(entries), [])
+
     def test_patch_body_extraction_is_byte_exact(self):
         patch = NEW_FILE_PATCH
         extracted = self.tool.extract_new_file_bytes(patch, "drivers/thing.c")

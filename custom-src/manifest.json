@@ -98,10 +98,20 @@
       "upstream_path": "arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts",
       "mirror_path": "custom-src/linux/arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts",
       "source_patch": null,
-      "source_path": "kernel/linux-6.18.54-zramfix1/dts/rk3328-eaidk-310.dts",
+      "source_path": "kernel/linux-6.18.55-eaidk310-wifi3/dts/rk3328-eaidk-310.dts",
       "method": "repo-canonical",
       "role": "production",
       "sha256": "647306dd9e3d7e5ded4fee7abca8c5c6dfe62243733a19d9e88c1e6e15b14b65"
+    },
+    {
+      "component": "linux",
+      "upstream_path": "arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts",
+      "mirror_path": "custom-src/linux/wifi3-hdmi/rk3328-eaidk-310.dts",
+      "source_patch": null,
+      "source_path": "kernel/linux-6.18.71-eaidk310-wifi3/dts/rk3328-eaidk-310.dts",
+      "method": "repo-canonical",
+      "role": "experimental",
+      "sha256": "94b5cafe763c53b1b1b237e4bc8aaed13cc3d1c4c46293597d22eaecf0754302"
     }
   ]
 }

@@ -70,6 +70,9 @@ Mirrored U-Boot files (byte-exact, enforced):
 Mirrored Linux file (byte-exact, enforced against every kernel tree):
 
 - custom-src/linux/arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts
+- custom-src/linux/wifi3-hdmi/rk3328-eaidk-310.dts — 6.18.71 wifi3 candidate only. Explicit HDMI sound-card name preserves the live DTB despite the upstream rename. Historical inputs retain their original mirror.
+
+For Tier 2 set `EAIDK310_P7_RUNS` to the colon-separated Linux P7 run directories of 6.18.55 wifi3 and 6.18.71 wifi3. The current main checkout shares the former DTS with earlier directories, but the original 6.18.54 build predates wifi3. Use its historical tag rather than main to reproduce that older firmware.
 
 The 6.12.108 and 6.12.111 trees carry a byte-identical `0001` patch and the
 same board DTS; they are previous-known-good / rescue references, so they are

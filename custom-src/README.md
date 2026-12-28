@@ -33,7 +33,8 @@ Three facts govern this directory:
 | [`u-boot/configs/eaidk310-sdio-handoff-rk3328_defconfig`](u-boot/configs/eaidk310-sdio-handoff-rk3328_defconfig) | `0001-arm-dts-add-eaidk310-variants.patch` | experimental |
 | [`u-boot/configs/eaidk310-failsafe-raw-rk3328_defconfig`](u-boot/configs/eaidk310-failsafe-raw-rk3328_defconfig) | `0003-failsafe-raw-bootstate.patch` (+ `0004-trial-watchdog.patch`) | production — failsafe boot entry point |
 | [`u-boot/configs/eaidk310-failsafe-fs-rk3328_defconfig`](u-boot/configs/eaidk310-failsafe-fs-rk3328_defconfig) | [`0002-failsafe-bootcount-fs.patch`](../bootloader/u-boot-eaidk310/patches/0002-failsafe-bootcount-fs.patch) | **ALTERNATIVE / NOT PRODUCTION BACKEND** |
-| [`linux/arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts`](linux/arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts) | maintained directly as the build input [`kernel/linux-6.18.54-zramfix1/dts/rk3328-eaidk-310.dts`](../kernel/linux-6.18.54-zramfix1/dts/rk3328-eaidk-310.dts) | production — Linux board device tree |
+| [`linux/arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts`](linux/arch/arm64/boot/dts/rockchip/rk3328-eaidk-310.dts) | [6.18.55 wifi3](../kernel/linux-6.18.55-eaidk310-wifi3/dts/rk3328-eaidk-310.dts) | production — Linux board device tree |
+| [wifi3 HDMI](linux/wifi3-hdmi/rk3328-eaidk-310.dts) | [6.18.71 wifi3](../kernel/linux-6.18.71-eaidk310-wifi3/dts/rk3328-eaidk-310.dts) | candidate — retain the HDMI sound card name |
 
 > **ALTERNATIVE / NOT PRODUCTION BACKEND**: `eaidk310-failsafe-fs-*` and the
 > `0002` patch implement the BOOTCOUNT_EXT (ext4 file) boot-state backend
@@ -60,7 +61,7 @@ mirrored here. Read them in the patches:
 | Linux `0001-arm64-dts-rockchip-register-eaidk310.patch` | `arch/arm64/boot/dts/rockchip/Makefile` | register the `rk3328-eaidk-310.dtb` build target |
 
 The Linux DTS is not carried inside a patch: it is maintained directly as
-the build input `kernel/linux-6.18.54-zramfix1/dts/rk3328-eaidk-310.dts`
+the build input `kernel/linux-6.18.55-eaidk310-wifi3/dts/rk3328-eaidk-310.dts`
 (identical across the 6.12.108 / 6.12.111 / 6.18.54 trees), copied into the
 tree by `install-board-inputs.sh`, and registered by the patch above. This
 directory mirrors it for review; tier-1 verification enforces byte equality
