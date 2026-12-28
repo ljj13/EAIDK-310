@@ -69,7 +69,11 @@ for n in WG_MTU WG_KEEPALIVE WG_MAX_HANDSHAKE_AGE; do [[ "${!n}" =~ ^[1-9][0-9]*
 WG_NETWORK="${WG_NETWORK:-10.66.0.0/24}"
 export WG_IFACE WG_ADDRESS WG_MTU WG_SERVER_TUNNEL_ADDRESS WG_SERVER_PUBLIC_KEY WG_PUBLIC_ENDPOINT WG_TLS_SERVER_NAME WG_LISTEN_PORT WG_LOCAL_UDP_PORT WG_KEEPALIVE WG_NETWORK WG_WAN WG_GATEWAY WG_TABLE_ID WG_MARK WG_MAX_HANDSHAKE_AGE
 
-install -d -m 700 /etc/eaidk-wg /etc/wireguard "$BACKUP"
+[[ $WG_TLS_SERVER_NAME =~ ^[a-zA-Z0-9.-]+$ ]] || die 'invalid TLS name'
+ca=/etc/eaidk-wg/wss-ca.pem
+[[ -f $ca && ! -L $ca && $(stat -c '%u:%a' "$ca") =~ ^0:(600|644)$ ]] || die 'install the dedicated public CA as root first'
+openssl x509 -in "$ca" -noout -checkend 2592000 || die 'CA unreadable or expiring'
+install -d -m 700 /etc/eaidk-wg /etc/wireguard "$BACKUP" /etc/eaidk-wg/empty-trust
 install -d -m 755 "$LIB"
 install -m 644 "$SCRIPT_DIR/board/nft-wg-policy.nft" "$LIB/nft-wg-policy.nft"
 install -m 755 "$SCRIPT_DIR/board/wg-eaidk-policy.sh" "$LIB/wg-eaidk-policy.sh"
@@ -165,12 +169,15 @@ fi
 if printf '%s\n' \
   '[Unit]' \
   'Description=EAIDK P11 native IPv6 WSS to local WireGuard UDP' \
-  'After=network-online.target' \
+  'After=network-online.target time-sync.target' \
   'Wants=network-online.target' \
   'StartLimitIntervalSec=0' \
   '[Service]' \
   'Type=simple' \
-  "ExecStart=/usr/local/bin/wstunnel client --log-lvl info -L udp://127.0.0.1:$WG_LOCAL_UDP_PORT:127.0.0.1:$WG_LISTEN_PORT wss://$WG_PUBLIC_ENDPOINT --tls-sni-override $WG_TLS_SERVER_NAME" \
+  'Environment=SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem SSL_CERT_DIR=/etc/eaidk-wg/empty-trust' \
+  'UnsetEnvironment=SSLKEYLOGFILE' \
+  'ExecStartPre=/usr/bin/test -s /etc/eaidk-wg/wss-ca.pem' \
+  "ExecStart=/usr/local/bin/wstunnel client --log-lvl info -L udp://127.0.0.1:$WG_LOCAL_UDP_PORT:127.0.0.1:$WG_LISTEN_PORT wss://$WG_PUBLIC_ENDPOINT --tls-sni-override $WG_TLS_SERVER_NAME --tls-verify-certificate" \
   "$pace" \
   'TimeoutStopSec=10' \
   '[Install]' \

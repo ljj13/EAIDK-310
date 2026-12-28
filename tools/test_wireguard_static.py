@@ -8,6 +8,20 @@ ROOT = Path(__file__).resolve().parent / "wireguard"
 
 
 class TestWireGuardAssets(unittest.TestCase):
+    def test_strict_wss_is_mandatory_and_service_scoped(self):
+        board = (ROOT / 'install-board.sh').read_text(encoding='utf-8')
+        server = (ROOT / 'install-server.sh').read_text(encoding='utf-8')
+        starts = [s for s in board.splitlines() if 'ExecStart=/usr/local/bin/wstunnel client' in s]
+        self.assertEqual(len(starts), 1)
+        self.assertIn('--tls-verify-certificate', starts[0])
+        self.assertIn('--tls-sni-override $WG_TLS_SERVER_NAME', starts[0])
+        self.assertIn('wss://$WG_PUBLIC_ENDPOINT', starts[0])
+        self.assertIn('SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem SSL_CERT_DIR=/etc/eaidk-wg/empty-trust', board)
+        self.assertNotIn('update-ca-certificates', board)
+        self.assertNotIn('issuer/ca.key', board)
+        self.assertIn('issue-wss.sh" init', server)
+        self.assertNotIn('openssl req -x509', server)
+
     def test_wireguard_tools_does_not_recommend_a_second_kernel(self):
         for path in ROOT.glob('install-*.sh'):
             text = path.read_text(encoding='utf-8')

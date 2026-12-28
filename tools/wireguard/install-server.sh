@@ -48,8 +48,8 @@ WG_WAN="${WG_WAN:-eth0}"
 WG_BOARD_PUBLIC_KEY="${WG_BOARD_PUBLIC_KEY:-}"
 WG_PUBLIC_ENDPOINT="${WG_PUBLIC_ENDPOINT:-}"
 WG_TLS_SERVER_NAME="${WG_TLS_SERVER_NAME:-eaidk-wg.internal}"
-WG_TLS_CERT="${WG_TLS_CERT:-/etc/wstunnel/server.crt}"
-WG_TLS_KEY="${WG_TLS_KEY:-/etc/wstunnel/server.key}"
+WG_TLS_CERT="${WG_TLS_CERT:-/etc/eaidk-wg/pki/current/server.pem}"
+WG_TLS_KEY="${WG_TLS_KEY:-/etc/eaidk-wg/pki/current/server.key}"
 WG_PUBLIC_SSH_ENABLED="${WG_PUBLIC_SSH_ENABLED:-1}"
 WG_PUBLIC_SSH_PORT="${WG_PUBLIC_SSH_PORT:-2222}"
 WG_SSH_TARGET="${WG_SSH_TARGET:-10.66.0.2:22}"
@@ -72,6 +72,8 @@ if ss -lnt "sport = :$WG_PUBLIC_SSH_PORT" 2>/dev/null | grep -q LISTEN && [[ ! -
 fi
 export WG_IFACE WG_ADDRESS WG_LISTEN_PORT WG_MTU WG_BOARD_ADDRESS WG_WAN WG_BOARD_PUBLIC_KEY WG_TLS_SERVER_NAME WG_TLS_CERT WG_TLS_KEY
 
+[[ $WG_TLS_CERT == /etc/eaidk-wg/pki/current/server.pem && $WG_TLS_KEY == /etc/eaidk-wg/pki/current/server.key ]] || die 'migrate TLS paths to the dedicated issuer first (see server.env.example)'
+bash "$SCRIPT_DIR/server/issue-wss.sh" init "$WG_TLS_SERVER_NAME"
 install -d -m 700 /etc/eaidk-wg /etc/wireguard "$BACKUP"
 printf 'server\n' > /etc/eaidk-wg/role
 chmod 644 /etc/eaidk-wg/role
@@ -148,23 +150,6 @@ if printf '%s\n' \
   conf_changed=1
 else
   conf_changed=0
-fi
-
-# A first install has no TLS material yet. Existing certificates are never replaced.
-if [[ ! -s "$WG_TLS_CERT" || ! -s "$WG_TLS_KEY" ]]; then
-  command -v openssl >/dev/null || die "openssl is needed to create first-install TLS material"
-  install -d -m 700 "$(dirname -- "$WG_TLS_KEY")"
-  umask 077
-  openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 825 \
-    -subj "/CN=$WG_TLS_SERVER_NAME" \
-    -addext "subjectAltName=DNS:$WG_TLS_SERVER_NAME" \
-    -addext 'basicConstraints=critical,CA:FALSE' \
-    -addext 'keyUsage=critical,digitalSignature,keyEncipherment' \
-    -addext 'extendedKeyUsage=serverAuth' \
-    -keyout "$WG_TLS_KEY" -out "$WG_TLS_CERT" >/dev/null 2>&1
-  chmod 600 "$WG_TLS_KEY"
-  chmod 644 "$WG_TLS_CERT"
-  say "created self-signed wstunnel certificate (WireGuard still authenticates the tunnel peer)"
 fi
 
 install -d -m 700 /var/lib/eaidk-wg
