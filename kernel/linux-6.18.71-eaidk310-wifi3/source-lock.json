@@ -1,0 +1,9 @@
+{
+  "kernel_version": "6.18.71",
+  "localversion": "-eaidk310-wifi3",
+  "expected_release": "6.18.71-eaidk310-wifi3",
+  "archive_url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.xz",
+  "signature_url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.71.tar.sign",
+  "archive_sha256": "d11c81147c62c5e79497a5b21c53e157cc76ffca768b677f52d8433664896536",
+  "signer_fingerprint": "647F28654894E3BD457199BE38DBBDC86092693E"
+}
