@@ -1514,14 +1514,61 @@ def prearm_contract(boot_dir: pathlib.Path, state_dir: pathlib.Path,
     return checks
 
 
+def install_space(boot, modules, targets, tree):
+    """Conservatively budget a full module copy even on retries."""
+    def allocated(size, unit):
+        return ((size + unit - 1) // unit) * unit
+
+    def propagate(error):
+        raise error
+
+    if boot.is_symlink() or modules.is_symlink() or tree.is_symlink():
+        raise ValueError('unsafe install root')
+    unit = os.statvfs(boot).f_frsize
+    fs = os.statvfs(modules)
+    need = 1 << 20  # menu replacements and metadata
+    for src, dst in targets.items():
+        checked_path(boot, dst.relative_to(boot).as_posix())
+        if src.is_symlink() or not src.is_file() or not src.stat().st_size:
+            raise ValueError(f'invalid source {src}')
+        if dst.exists():
+            if not dst.is_file() or sha256_file(src) != sha256_file(dst):
+                raise ValueError(f'conflicting destination {dst}')
+        else:
+            need += allocated(src.stat().st_size, unit)
+    count = audit_modules(tree)
+    root_need = 4 << 20  # marker and state history allowance
+    inodes = 4
+    for parent, dirs, files in os.walk(tree, onerror=propagate):
+        for name in dirs + files:
+            path = pathlib.Path(parent) / name
+            if path.is_symlink() or not (path.is_file() or path.is_dir()):
+                raise ValueError(f'unsafe module tree entry {path}')
+            root_need += allocated(max(1, path.stat().st_size), fs.f_frsize)
+            inodes += 1
+    shared = boot.stat().st_dev == modules.stat().st_dev
+    free = shutil.disk_usage(boot).free
+    root_free = shutil.disk_usage(modules).free
+    ok = (min(free, root_free) >= need + root_need if shared else
+          free >= need and root_free >= root_need)
+    if fs.f_files and fs.f_favail < inodes + (8 if shared else 0):
+        ok = False
+    return dict(required_boot_bytes=need, available_boot_bytes=free,
+                required_rootfs_bytes=root_need, available_rootfs_bytes=root_free,
+                module_count=count, required_module_inodes=inodes,
+                shared_filesystem=shared, space_ok=ok)
+
+
 def cmd_plan_install(args) -> int:
     state = StateStore(pathlib.Path(args.state_dir))
     release = args.release
-    staging = pathlib.Path(args.state_dir) / STAGING_NAME / release
+    staging = checked_path(state.dir, f'{STAGING_NAME}/{release}')
     if not staging.exists():
         return fail_exit(EXIT_ERROR, f"release not staged: {release}")
+    if not KERNEL_ID.fullmatch(release):
+        return fail_exit(EXIT_ERROR, f'invalid release: {release}')
     boot = pathlib.Path(args.boot_dir)
-    dtb_dir = staging / "boot/dtb/rockchip"
+    dtb_dir = checked_path(staging, 'boot/dtb/rockchip')
     dtb_src = next(iter(sorted(dtb_dir.glob("*.dtb"))), None) if dtb_dir.exists() else None
     if dtb_src is None:
         return fail_exit(EXIT_ERROR, "staged bundle contains no DTB under boot/dtb/rockchip")
@@ -1548,12 +1595,11 @@ def cmd_plan_install(args) -> int:
         return fail_exit(EXIT_CONFLICT, f"extlinux label already present: {label}")
     if not ext["append"]:
         return fail_exit(EXIT_ERROR, "current extlinux.conf has no APPEND line to inherit")
-    df = run(["df", "-BM", "--output=avail", str(boot)])
-    try:
-        avail_mib = int(df.stdout.splitlines()[1].strip().rstrip("M"))
-    except (IndexError, ValueError):
-        avail_mib = -1
-    need_mib = (sum(sizes.values()) + (1 << 20) - 1) >> 20
+    space = install_space(boot, pathlib.Path(args.modules_dir),
+                          {sources[k]: targets[k] for k in targets},
+                          checked_path(staging, f'root/lib/modules/{release}'))
+    avail_mib = space['available_boot_bytes'] >> 20
+    need_mib = (space['required_boot_bytes'] + (1 << 20) - 1) >> 20
     plan = {
         "would_install": {k: str(v) for k, v in targets.items()},
         "sizes_bytes": sizes,
@@ -1572,8 +1618,8 @@ def cmd_plan_install(args) -> int:
         "labels_after": ext["labels"] + [label],
         "rollback_backend": FAILSAFE_BOOT_BACKEND,
     }
-    ok = need_mib <= avail_mib and avail_mib > 0
-    plan["space_ok"] = ok
+    plan.update(space)
+    ok = plan['space_ok']
     if args.json:
         print(json.dumps(plan, indent=2, sort_keys=True))
     else:
@@ -1586,25 +1632,24 @@ def cmd_plan_install(args) -> int:
         print(f"Current default: {plan['current_default']} (unchanged)")
         print(f"Candidate:       {release}")
         print(f"Rollback backend: {FAILSAFE_BOOT_BACKEND}")
-        print(f"Boot space: need {need_mib} MiB, available {avail_mib} MiB -> "
-              f"{'OK' if ok else 'INSUFFICIENT'}")
+        print(f"Boot space: need {need_mib} MiB, available {avail_mib} MiB")
+        print(f"Module filesystem: need {space['required_rootfs_bytes']} bytes, "
+              f"available {space['available_rootfs_bytes']} bytes")
+        print('Space:', 'OK' if ok else 'INSUFFICIENT')
     return EXIT_OK if ok else EXIT_ERROR
 
 
 def _atomic_copy(src: pathlib.Path, dst: pathlib.Path) -> None:
     """Copy src->dst via same-directory temp + fsync + rename + dir fsync."""
     dst.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dst.with_name(dst.name + ".tmp-install")
-    with open(src, "rb") as fin, open(tmp, "wb") as fout:
-        while True:
-            chunk = fin.read(1 << 20)
-            if not chunk:
-                break
-            fout.write(chunk)
-        fout.flush()
-        os.fsync(fout.fileno())
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, dst)
+    with tempfile.TemporaryDirectory(dir=dst.parent, prefix='.install-') as work:
+        tmp = pathlib.Path(work) / dst.name
+        with open(src, 'rb') as fin, open(tmp, 'xb') as fout:
+            shutil.copyfileobj(fin, fout, 1 << 20)
+            fout.flush()
+            os.fchmod(fout.fileno(), 0o644)
+            os.fsync(fout.fileno())
+        os.replace(tmp, dst)
     dirfd = os.open(str(dst.parent), os.O_DIRECTORY)
     try:
         os.fsync(dirfd)
@@ -1623,8 +1668,10 @@ def cmd_install_candidate(args) -> int:
     if data.get("state") != "STAGED" or not release:
         return fail_exit(EXIT_CONFLICT,
                          f"install requires state STAGED (current: {data.get('state')})")
-    staging = pathlib.Path(args.state_dir) / STAGING_NAME / release
-    marker = staging / ".bundle.sha256"
+    if not KERNEL_ID.fullmatch(release):
+        return fail_exit(EXIT_ERROR, 'invalid candidate release')
+    staging = checked_path(state.dir, f'{STAGING_NAME}/{release}')
+    marker = checked_path(staging, '.bundle.sha256')
     bundle_sha = marker.read_text(encoding="utf-8").strip() if marker.exists() else ""
     ok, why = auth.binding_ok(
         candidate=release, bundle_sha256=bundle_sha,
@@ -1652,6 +1699,18 @@ def cmd_install_candidate(args) -> int:
         src_initrd: boot / f"uInitrd-{release}",
         dtb_src: boot / "dtb" / "rockchip" / dtb_src.name,
     }
+    mod_src = checked_path(staging, f'root/lib/modules/{release}')
+    modules = pathlib.Path(args.modules_dir)
+    mod_dst = checked_path(modules, release)
+    checked_path(staging, 'boot/dtb/rockchip')
+    space = install_space(boot, modules, targets, mod_src)
+    if not space['space_ok']:
+        return fail_exit(EXIT_ERROR, f'insufficient install space: {space}')
+    if mod_dst.exists():
+        identity = checked_path(mod_dst, '.eaidk-ota-installed')
+        if not identity.is_file() or identity.read_text() != f'release={release}\nbundle={bundle_sha}\n':
+            return fail_exit(EXIT_CONFLICT, f'conflicting installed modules: {mod_dst}')
+        audit_modules(mod_dst)
     # refuse overwriting a different-content boot file; versioned names must
     # be new (or byte-identical for idempotent re-run)
     for src, dst in targets.items():
@@ -1674,30 +1733,16 @@ def cmd_install_candidate(args) -> int:
     # tun, ...) fails on the candidate boot -- the P4 first-attempt root
     # cause.  Deploy the staged tree atomically; depmod metadata ships in
     # the bundle and its presence is verified.
-    mod_src = staging / "root" / "lib" / "modules" / release
-    mod_dst = pathlib.Path("/lib/modules") / release
-    if not mod_src.is_dir():
-        return fail_exit(EXIT_ERROR, f"staged modules tree missing: {mod_src}")
-    if not (mod_src / "modules.dep").is_file():
-        return fail_exit(EXIT_ERROR,
-                         "staged modules tree lacks modules.dep (depmod "
-                         "metadata); refusing to install")
-    if mod_dst.exists():
-        marker = mod_dst / ".eaidk-ota-installed"
-        if not marker.is_file():
-            return fail_exit(EXIT_CONFLICT,
-                             f"{mod_dst} already exists and was not installed "
-                             "by eaidk-ota; refusing to touch it")
-    else:
-        tmp_dir = mod_dst.with_name(release + ".tmp-install")
-        r = run(["cp", "-a", str(mod_src), str(tmp_dir)])
-        if r.returncode != 0:
-            return fail_exit(EXIT_ERROR,
-                             f"modules copy failed: {r.stderr.strip()[:200]}")
-        marker = tmp_dir / ".eaidk-ota-installed"
-        marker.write_text("release=%s\\nbundle=%s\\n" % (release, bundle_sha))
-        os.replace(tmp_dir, mod_dst)
-        dirfd = os.open("/lib/modules", os.O_DIRECTORY)
+    if not mod_dst.exists():
+        with tempfile.TemporaryDirectory(dir=modules, prefix='.install-') as tmp:
+            tmp_dir = pathlib.Path(tmp) / release
+            shutil.copytree(mod_src, tmp_dir, symlinks=True)
+            if audit_modules(tmp_dir) != space['module_count']:
+                raise ValueError('copied module count mismatch')
+            marker = checked_path(tmp_dir, '.eaidk-ota-installed')
+            marker.write_text("release=%s\nbundle=%s\n" % (release, bundle_sha))
+            os.replace(tmp_dir, mod_dst)
+        dirfd = os.open(modules, os.O_DIRECTORY)
         try:
             os.fsync(dirfd)
         finally:
@@ -2149,7 +2194,15 @@ def main(argv=None) -> int:
         "health": cmd_health, "authorize-local": cmd_authorize_local,
         "try": cmd_try, "arm": cmd_arm, "commit": cmd_commit, "rollback": cmd_rollback,
     }
-    return handlers[args.command](args)
+    try:
+        if args.command in ('install-candidate', 'install-candidate-hang-test',
+                            'try', 'arm', 'commit', 'rollback', 'health'):
+            store = StateStore(pathlib.Path(args.state_dir))
+            with store.Lock(store.lockpath):
+                return handlers[args.command](args)
+        return handlers[args.command](args)
+    except (OSError, ValueError) as exc:
+        return fail_exit(EXIT_ERROR, f'{args.command}: {exc}')
 
 
 if __name__ == "__main__":
