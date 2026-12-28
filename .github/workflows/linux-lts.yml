@@ -1,0 +1,87 @@
+name: linux-lts
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        type: boolean
+        default: false
+        description: Rebuild even if already published
+permissions:
+  contents: read
+concurrency:
+  group: linux-618-candidate
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      latest: ${{ steps.compare.outputs.latest }}
+      published: ${{ steps.compare.outputs.published }}
+      update: ${{ steps.compare.outputs.update }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add' > "$RUNNER_TEMP/releases.json"
+          python3 tools/lts_candidate.py --releases "$RUNNER_TEMP/releases.json" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+  candidate:
+    needs: check
+    if: needs.check.outputs.update == 'true' || inputs.rebuild
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      V: ${{ needs.check.outputs.latest }}
+      PUBLISHED: ${{ needs.check.outputs.published }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check source lock and seed board inputs
+        run: |
+          python3 tools/lts_candidate.py --prepare "$V"
+          python3 -B -m unittest tools.test_wifi3_inputs tools.test_lts_candidate
+      - name: Cross compiler and ARM64 initramfs tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            debootstrap debian-archive-keyring qemu-user-static binfmt-support initramfs-tools-core \
+            busybox-static zstd device-tree-compiler u-boot-tools kmod rsync libssl-dev flex bison bc \
+            dwarves libelf-dev python3-venv swig cpio fakeroot
+          sudo update-binfmts --enable qemu-aarch64
+          cat /proc/sys/fs/binfmt_misc/qemu-aarch64
+          df -h /mnt
+      - name: P7 authenticate, migrate, compile, package and verify
+        run: |
+          set -euo pipefail
+          root=/mnt/p7-$GITHUB_RUN_ID
+          sudo install -d -m 700 "$root/cache/gnupg"
+          sudo gpg --homedir "$root/cache/gnupg" --batch --import tools/kernel-stable-public.asc
+          sudo python3 -u -B tools/release-kernel.py "$V-eaidk310-wifi3" --work-root "$root" --jobs "$(nproc)"
+          out="$RUNNER_TEMP/candidate"
+          mkdir "$out"
+          sudo cp "$root/output/$V/"* "$root"/work/*/config-{contract.json,diff.txt} \
+            "kernel/linux-$V-eaidk310-wifi3/"{source-lock,release-metadata}.json "$out/"
+          sudo chown -R "$(id -u):$(id -g)" "$out"
+          cd "$out"
+          sha256sum -c SHA256SUMS
+          printf 'published=%s\nupstream=%s\nstatus=CANDIDATE_ONLY\n' "$PUBLISHED" "$V" > version-diff.txt
+          sha256sum config-* source-lock.json release-metadata.json version-diff.txt >> SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - if: failure()
+        run: |
+          echo 'Candidate failed; see first failing step and P7 diagnostics.' >> "$GITHUB_STEP_SUMMARY"
+          sudo bash -c 'for f in /mnt/p7-*/work/*/logs/*.log; do test -f "$f" && tail -n 12 "$f"; done' || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ env.V }}-wifi3-candidate
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 14

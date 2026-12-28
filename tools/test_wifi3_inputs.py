@@ -1,9 +1,12 @@
 import hashlib
+import os
+import shutil
 import importlib.util
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 spec = importlib.util.spec_from_file_location('release_kernel', Path(__file__).with_name('release-kernel.py'))
@@ -15,11 +18,13 @@ class RenderTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
 
     def engine(self, version='6.18.71'):
-        obj = pipeline.Engine(SimpleNamespace(version=version + '-eaidk310-wifi3',
-                              work_root=self.root, cache_root=None, output_dir=None, jobs=1))
+        # Only exercise the pure renderer on Windows, never execute build stages.
+        with patch.object(pipeline.platform, 'system', return_value='Linux'):
+            obj = pipeline.Engine(SimpleNamespace(version=version + '-eaidk310-wifi3',
+                                  work_root=self.root, cache_root=None, output_dir=None, jobs=1))
         obj.run_dir = self.root
         return obj
 
@@ -27,7 +32,11 @@ class RenderTests(unittest.TestCase):
         obj = self.engine()
         obj.render_inputs()
         helper = obj.release_dir / 'scripts/deploy-rescue-tf.sh'
-        subprocess.run(['bash', '-n', helper], check=True)
+        shell = ['bash']
+        if os.name == 'nt':
+            git_bash = Path(shutil.which('git')).parents[1] / 'bin/bash.exe'
+            shell = [str(git_bash)] if git_bash.exists() else ['wsl.exe', '--exec', 'bash']
+        subprocess.run(shell + ['-n'], input=helper.read_bytes(), check=True)
         text = helper.read_text()
         for row in obj.meta['stable_baseline'][:3]:
             self.assertEqual(text.count(row.split()[1]), 3)
