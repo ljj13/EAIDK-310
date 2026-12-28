@@ -8,6 +8,16 @@ ROOT = Path(__file__).resolve().parent / "wireguard"
 
 
 class TestWireGuardAssets(unittest.TestCase):
+    def test_wireguard_tools_does_not_recommend_a_second_kernel(self):
+        for path in ROOT.glob('install-*.sh'):
+            text = path.read_text(encoding='utf-8')
+            self.assertIn('need_pkgs+=(wireguard-tools)', text, path.name)
+            installs = re.findall(r'(?m)^[^#\n]*\bapt-get\s+install\b[^\n]*', text)
+            self.assertTrue(installs, path.name)
+            for line in installs:
+                self.assertIn('--no-install-recommends', line.split(), path.name)
+            self.assertNotIn('/etc/apt/apt.conf', text, path.name)
+
     def test_examples_have_only_placeholders(self):
         for path in (ROOT / "examples").iterdir():
             text = path.read_text(encoding="utf-8")
