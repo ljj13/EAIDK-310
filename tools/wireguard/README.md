@@ -1,4 +1,4 @@
-# P11 — EAIDK-310 WireGuard dual-stack gateway
+# EAIDK-310 WireGuard dual-stack gateway (P13)
 
 本目录是独立、可复用的部署工具，不包含生产配置或真实密钥。默认只授权一个开发板对等端；不是通用 VPN 或公共代理。
 
@@ -17,7 +17,7 @@ Endpoint 127.0.0.1:51819  ── wstunnel client ── IPv6 TCP/443 WSS ── 
 
 接口 `wg-eaidk`，隧道 `10.66.0.0/24`，服务端 `.1`、板端 `.2`，UDP `51820`，保活 `25s`，MTU 两端 `1280`。板端策略表 `66`、连接标记 `0x66`；服务器只把 WireGuard 的 `10.66.0.2/32` peer 的 IPv4 转发到 `eth0`。
 
-**传输实现说明：** 现场原生 IPv6 可用，但校园出口的裸 UDP 不能建立可用握手；若云侧 51820 无入站放行，应保留 WireGuard 内核实现，通过固定的官方 `wstunnel v10.5.2` 把 UDP 承载在原生 IPv6 TCP/443 的 WSS 中。板端仍运行内核 WireGuard；WireGuard 自身 Endpoint 是本地 `127.0.0.1:51819`，公网 Endpoint 配置为腾讯云的 IPv6 字面地址加 `:443`。没有 DNS、Tailscale、ShellCrash 或 Windows FlClash 依赖。wstunnel 首次安装生成自签 TLS 证书；当前客户端不校验证书链，内层身份与机密性由各自生成的 WireGuard 密钥保障。生产级证书固定是后续加固项，不是本轮已实现能力。
+原生 UDP 51820 未在云主机网卡观测到，无法单凭这一点区分安全组与上游过滤。使用 `wstunnel v10.5.2`，IPv6 字面地址直连，内部名称用于 SNI 和证书校验，不用公网 DNS。板端仅在该服务指定 CA 文件和空信任目录，开启 `--tls-verify-certificate`；WireGuard 独立认证 peer。校时异常或证书错误应修复原因，不要关闭验证。`After=time-sync.target` 不保证实际校时完成。
 
 ## 文件
 
@@ -47,7 +47,7 @@ Endpoint 127.0.0.1:51819  ── wstunnel client ── IPv6 TCP/443 WSS ── 
    ```
 
 3. 从对应 example 各复制一份 `server.env` / `board.env` 到 `/etc/eaidk-wg/`，权限 `600 root:root`。替换客户端/服务端公钥、IPv6 字面 endpoint（`[v6]:443`）、网卡等。保留示例端口规划；有冲突先改 env，并核对表中已匹配的 nft 规则。示例文件本身不是生产配置。
-4. 分别执行 `sudo bash install-server.sh` 与 `sudo bash install-board.sh`。首次没有 env 时脚本会创建权限受控的示例并停止，填写后再运行。已有同主机密钥会被采纳，不轮换；相同配置重跑不产生新密钥/配置。需要回滚的历史文件在 `/var/backups/eaidk-wg/`（root-only）。
+4. 先 `sudo bash install-server.sh`。升级时先按示例更新两个 TLS 路径，两端保持相同的 `WG_TLS_SERVER_NAME`。经核对主机密钥的 SSH **仅传输**云端 `/etc/eaidk-wg/pki/issuer/ca.pem` 至板端 `/etc/eaidk-wg/wss-ca.pem`（root:root 0600），比对 SHA256，再 `sudo bash install-board.sh`。切换前保障独立管理和限时恢复；禁止复制整个 pki 或恢复无验证客户端。重跑不轮换 WG 密钥。
 5. 云安全组/上游 ACL 需要允许板端到服务器原生 IPv6 TCP/443 出/入站（wstunnel）。公网 SSH 还需入站 TCP/2222（IPv4 与 IPv6）；工具不修改云安全组。SSH/22 不重定向、不修改。无需对公网放行 UDP51820、板端 7890 等内部服务。
 
 脚本不会重装系统、重启整机、改内核/DTB/U-Boot/extlinux，不会删除 Tailscale/ShellCrash，也不会 flush 整个 ruleset；新增独立 nft 表/规则。生产安装前仍应先审计冲突并按需设置人工回滚窗口。
@@ -63,7 +63,9 @@ sudo eaidk-wg recover                      # 手工触发自愈检查；板端�
 
 期望：板端普通 `curl -4 https://ifconfig.co` 为云端 IPv4；`curl -6 https://ifconfig.co` 仍为校园原生 IPv6；`ip route get 192.168.84.3` 走原 `eth0` gateway；Tailscale 走 `tailscale0`/table 52；主默认路由始终仍是原 DHCP 默认。`curl --interface eth0` 是显式绕过策略的原始校园路径，不作为隧道出口验收。服务器端 `wg show` 只显示板端公钥、endpoint 与计数；`allowed ips` 必须是 `10.66.0.2/32`。
 
-自愈设计：wstunnel 单元 `Restart=always`、起始重试 3 秒、指数退避至 60 秒且不设永久失败上限（systemd 支持时 `RestartSteps=5`）。板端 `wg-eaidk-policy.timer` 每约 30 秒在服务均活跃且首 peer 握手不旧于 `WG_MAX_HANDSHAKE_AGE`（默认 180s）时确保标记策略存在；否则删除本工具的 nft、fwmark 规则、表 66 路由，恢复内核主路由原始 IPv4 行为。守护还会尝试拉起已禁用以外的已启用但停止单元；若两个单元仍活跃而握手超过 180s，会重启板端 wstunnel 清除其内部退避，同类强制重启冷却 `WG_TRANSPORT_RESTART_COOLDOWN`（默认 90s），避免形成快速重启环。因此只停传输或断开到下次守护之间可能短暂出现 `transition-or-degraded`；失败开放不是零延迟。离线时原生 IPv6 与备用管理仍保留。
+板端每约 15 秒绑定 WG 接口探测网关（需允许隧道内 ICMP，超时 2 秒）。服务停止立即撤回专用策略，只拉起已启用单元。服务活跃但连续两轮无响应才撤回，第三轮先严格验 TLS，成功才重启传输。预检失败不强制重启，客户端仍按自身策略重试。冷却默认 90 秒；恢复需间隔 1 秒两次成功。运行态只写 `/run`，手动与自动守护共用 flock。撤回后公网 IPv4 使用原主路由，不保证其可达。握手时间仅供诊断。
+
+云端换叶：`sudo bash server/issue-wss.sh rotate eaidk-wg.internal`（替换成实际 SAN），再 `sudo systemctl restart wg-eaidk-wstunnel`。核实新叶、网关回包和独立 SSH 后清退旧叶。CA 到期需另行协调换锚。用 `bash test-policy.sh` 运行离线模拟；证书正反例使用 `test-wss-loopback.py`。
 
 外网入口：服务器原始 SSH/22 不动。`wg-eaidk-ssh-proxy.socket` 在 `[::]:2222` 以 `BindIPv6Only=both` 同时接 v4/v6，按连接启动 `systemd-socket-proxyd` 纯 TCP 转发到板端 22，不终止 SSH，故客户端看到的仍是开发板原有 host key。板端 OpenSSH 应采用无 root 密码、无口令/键盘交互、仅公钥、禁空密码。有效策略应在安装时用 `sudo sshd -T` 审计；工具**不自动改写 sshd 配置**，不满足时先修复再公开端口。云防火墙放行前，云本地转发能工作不代表公网已可达。
 
@@ -80,4 +82,4 @@ sudo eaidk-wg uninstall --yes
 - 已实际跑过的验收及原始数值、未测试项集中在工作区根目录的 `TASK_REPORT.md`（含实际地址，不属于可提交的仓库模板）。本轮没有重启任一整机，所以 `REBOOT_VALIDATION=NOT_TESTED`；开机自启依据 enabled 单元与真实服务级恢复测试，不等同整机重启验收。
 - IPv6 地址变化后的重新连接依赖原生路由与 wstunnel/systemd 重试；本轮服务级恢复通过，但未模拟运营商分配新前缀。Endpoint 为字面地址，服务端若更换 IPv6 必须更新 env 并重跑安装；不依赖 DNS。
 - 吞吐为短时限速前单流采样，仅说明可用量级，不是线路容量。
-- 自签 WSS 证书未做客户端证书固定；如需隐藏流量特征或更强传输认证，另行设计，不在本轮承诺范围。
+- WSS 采用私有 CA 验链和验名，非叶证书固定，也非双向 TLS。

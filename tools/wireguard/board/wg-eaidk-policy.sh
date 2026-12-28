@@ -23,7 +23,6 @@ BOARD="${BOARD:-10.66.0.2}"
 NET="${WG_SUBNET:-10.66.0.0/24}"
 TABLE_ID="${WG_TABLE_ID:-66}"
 MARK="${WG_MARK:-0x66}"
-MAX_AGE="${WG_MAX_HANDSHAKE_AGE:-180}"
 COOLDOWN="${WG_TRANSPORT_RESTART_COOLDOWN:-90}"
 STATE_DIR="${WG_STATE_DIR:-/run/eaidk-wg}"
 RT_TABLES="${RT_TABLES_FILE:-/etc/iproute2/rt_tables}"
@@ -71,17 +70,19 @@ apply_policy() {
 }
 
 healthy() {
+  reason=wg-inactive
   systemctl is-active --quiet "$WG_UNIT" || return 1
+  reason=wss-inactive
   systemctl is-active --quiet "$WSTUNNEL_UNIT" || return 1
-  local stamp now
-  stamp="$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk 'NR==1 {print $2}')"
-  [[ "$stamp" =~ ^[0-9]+$ ]] || return 1
-  now="$(date +%s)"
-  (( stamp > 0 && now - stamp <= MAX_AGE ))
+  # A reply over the pinned interface already requires authenticated WG data.
+  # Wall-clock steps or an old handshake alone must not disrupt a working path.
+  reason=no-echo
+  ping -4 -n -q -c1 -W2 -I "$IFACE" "$GW" >/dev/null 2>&1
 }
 
 policy_present() {
   nft list table $POLICY_TABLE >/dev/null 2>&1 || return 1
+  ip rule show | grep -Fq "from $BOARD lookup $RT_NAME" || return 1
   ip rule show | grep -Eq "from all fwmark $MARK lookup ($RT_NAME|$TABLE_ID)" || return 1
   ip route show table "$TABLE_ID" | grep -q "^default dev $IFACE " || return 1
   ip route get 1.1.1.1 mark "$MARK" 2>/dev/null | grep -q "dev $IFACE table $RT_NAME" || return 1
@@ -89,42 +90,60 @@ policy_present() {
 }
 
 # A stopped enabled service is different from an intentional disable/mask.
-# systemd owns crash backoff (RestartSteps); this is only a 30 s supervision tick.
+# systemd owns crash backoff (RestartSteps). Limit explicit start attempts too.
 recover_unit() {
-  local unit="$1" state
+  local unit="$1" state file="$STATE_DIR/$1.start" last=0
   state="$(systemctl is-active "$unit" 2>/dev/null || true)"
   case "$state" in active|activating|reloading) return 0 ;; esac
   systemctl is-enabled --quiet "$unit" 2>/dev/null || return 0
+  if [[ -s $file ]]; then read -r last < "$file"; fi
+  (( now - last >= COOLDOWN || last == 0 )) || return 0
+  printf '%s\n' "$now" > "$file"
   systemctl reset-failed "$unit" 2>/dev/null || true
   log "restarting $unit (was $state)"
-  systemctl start --no-block "$unit" 2>/dev/null || true
+  systemctl start --no-block "$unit" 2>/dev/null && attempts=$((attempts+1))
+  return 0
 }
 
 # wstunnel can remain alive while its internal reconnect backoff has grown.
 # Bound recovery time when an established peer goes stale, without a tight loop.
 maybe_restart_stale_transport() {
-  local stamp now last=0 state_file="$STATE_DIR/transport-restart.stamp"
-  systemctl is-active --quiet "$WG_UNIT" || return 0
-  systemctl is-active --quiet "$WSTUNNEL_UNIT" || return 0
-  stamp="$(wg show "$IFACE" latest-handshakes 2>/dev/null | awk 'NR==1 {print $2}')"
-  [[ "$stamp" =~ ^[0-9]+$ ]] && (( stamp > 0 )) || return 0
-  now="$(date +%s)"
-  (( now - stamp > MAX_AGE )) || return 0
-  if [[ -r "$state_file" ]]; then
-    last="$(<"$state_file")"
-    [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  (( failures >= 3 && (last == 0 || now - last >= COOLDOWN) )) || return 0
+  systemctl is-enabled --quiet "$WSTUNNEL_UNIT" || return 0
+  last=$now
+  # Do not restart into a bad certificate, unsynchronised clock or offline uplink.
+  if ! timeout 6 openssl s_client -connect "$WG_PUBLIC_ENDPOINT" \
+      -servername "$WG_TLS_SERVER_NAME" -verify_hostname "$WG_TLS_SERVER_NAME" \
+      -verify_return_error -CAfile /etc/eaidk-wg/wss-ca.pem -no-CApath -no-CAstore \
+      </dev/null >/dev/null 2>&1; then
+    reason=tls-or-uplink
+    log 'strict TLS preflight failed; suppressing transport restart'
+    return 0
   fi
-  (( now - last >= COOLDOWN )) || return 0
-  mkdir -p "$STATE_DIR"
-  printf '%s\n' "$now" > "$state_file.tmp.$$"
-  mv "$state_file.tmp.$$" "$state_file"
-  log "handshake stale; restarting $WSTUNNEL_UNIT (cooldown ${COOLDOWN}s)"
-  systemctl restart --no-block "$WSTUNNEL_UNIT" 2>/dev/null || true
+  log "data path failed; restarting $WSTUNNEL_UNIT (cooldown ${COOLDOWN}s)"
+  systemctl restart --no-block "$WSTUNNEL_UNIT" 2>/dev/null && attempts=$((attempts+1))
+  return 0
+}
+
+umask 077
+mkdir -p "$STATE_DIR"
+exec 9>"$STATE_DIR/guard.lock"
+flock -w 12 9 || exit 1
+read -r uptime _ < /proc/uptime
+now=${uptime%%.*}
+state="$STATE_DIR/guard.state"
+failures=0 last=0 attempts=0 recovered=0 count=0 cause=none
+if [[ -s $state ]]; then
+  read -r failures last attempts recovered count cause < "$state"
+fi
+save_state() {
+  printf '%s %s %s %s %s %s\n' "$failures" "$last" "$attempts" "$recovered" "$count" "$cause" > "$state.tmp"
+  mv -f "$state.tmp" "$state"
 }
 
 case "$ACTION" in
   apply)
-    healthy || { log 'refusing to route without a fresh handshake'; remove_policy; exit 1; }
+    healthy && sleep 1 && healthy || { log 'refusing to route without authenticated replies'; remove_policy; exit 1; }
     apply_policy
     log "active: IPv4 mark $MARK -> table $TABLE_ID via $IFACE"
     ;;
@@ -133,24 +152,35 @@ case "$ACTION" in
     log 'removed; public IPv4 uses the original main table'
     ;;
   guard)
-    wg_was_active="$(systemctl is-active "$WG_UNIT" 2>/dev/null || true)"
-    transport_was_active="$(systemctl is-active "$WSTUNNEL_UNIT" 2>/dev/null || true)"
-    recover_unit "$WG_UNIT"
-    recover_unit "$WSTUNNEL_UNIT"
-    if [[ "$wg_was_active" == active && "$transport_was_active" == active ]]; then
-      maybe_restart_stale_transport
-    fi
     if healthy; then
       if policy_present; then
-        log 'healthy; policy already active'
-      else
+        if (( failures )); then failures=0; save_state; fi
+        exit 0
+      elif sleep 1 && healthy; then
         apply_policy
+        policy_present || { remove_policy; exit 1; }
+        if (( failures )); then recovered=$(date +%s); count=$((count+1)); fi
+        failures=0
+        save_state
         log "recovered: IPv4 mark $MARK -> table $TABLE_ID via $IFACE"
+        exit 0
+      else
+        reason=unstable
       fi
-    else
-      remove_policy
-      log 'tunnel unavailable; policy removed, original IPv4 routing restored'
     fi
+    failures=$((failures+1))
+    if (( failures >= 2 )) || [[ $reason == *-inactive ]]; then
+      remove_policy
+      if (( failures <= 2 )); then log "$reason: policy removed, original IPv4 routing restored"; fi
+    fi
+    if [[ $reason == *-inactive ]]; then
+      recover_unit "$WG_UNIT"
+      recover_unit "$WSTUNNEL_UNIT"
+    elif [[ $reason == no-echo ]]; then
+      maybe_restart_stale_transport
+    fi
+    if [[ $cause != tls-or-uplink || $reason != no-echo || $last == "$now" ]]; then cause=$reason; fi
+    save_state
     ;;
   *)
     echo "usage: $0 apply|remove|guard" >&2

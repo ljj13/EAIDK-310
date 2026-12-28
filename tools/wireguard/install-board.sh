@@ -22,13 +22,16 @@ fi
 source "$ENV_FILE"
 
 need_pkgs=()
-for cmd in wg wg-quick ip nft systemctl curl sha256sum awk sed grep readlink mktemp; do
+for cmd in wg wg-quick ip nft systemctl curl sha256sum awk sed grep readlink mktemp ping openssl flock timeout; do
   command -v "$cmd" >/dev/null 2>&1 && continue
   case "$cmd" in
     wg|wg-quick) need_pkgs+=(wireguard-tools) ;;
     ip) need_pkgs+=(iproute2) ;;
     nft) need_pkgs+=(nftables) ;;
     curl) need_pkgs+=(curl) ;;
+    ping) need_pkgs+=(iputils-ping) ;;
+    openssl) need_pkgs+=(openssl) ;;
+    flock) need_pkgs+=(util-linux) ;;
     *) die "required command missing: $cmd" ;;
   esac
 done
@@ -195,8 +198,8 @@ if printf '%s\n' \
   'Description=Supervise EAIDK P11 WireGuard and restore main-table IPv4 on failure' \
   '[Timer]' \
   'OnBootSec=20s' \
-  'OnUnitActiveSec=30s' \
-  'AccuracySec=5s' \
+  'OnUnitActiveSec=15s' \
+  'AccuracySec=1s' \
   'Persistent=true' \
   'Unit=wg-eaidk-policy.service' \
   '[Install]' \
@@ -208,7 +211,7 @@ for old in wg-eaidk-policy-oneshot.service; do
   systemctl disable "$old" >/dev/null 2>&1 || true
   rm -f "/etc/systemd/system/$old" "/etc/systemd/system/$WG_IFACE.service.wants/$old"
 done
-systemctl enable "wg-quick@$WG_IFACE.service" wg-eaidk-wstunnel.service wg-eaidk-policy.timer wg-eaidk-policy.service >/dev/null
+systemctl enable "wg-quick@$WG_IFACE.service" wg-eaidk-wstunnel.service wg-eaidk-policy.timer >/dev/null
 
 if [[ "$(systemctl is-active wg-eaidk-wstunnel.service || true)" != active || "$unit_changed" == 1 ]]; then
   systemctl restart wg-eaidk-wstunnel.service
