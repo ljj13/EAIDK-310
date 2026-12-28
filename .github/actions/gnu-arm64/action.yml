@@ -1,0 +1,41 @@
+name: Build and validate EAIDK GNU arm64 tools
+description: Install pinned host and target compilers without changing distro defaults
+runs:
+  using: composite
+  steps:
+    - name: Install build prerequisites
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends build-essential flex bison texinfo \
+          libgmp-dev libmpfr-dev libmpc-dev libisl-dev zlib1g-dev curl python3 xz-utils \
+          qemu-user-static ninja-build cmake
+    - name: Select isolated runner volume
+      shell: bash
+      run: |
+        set -euo pipefail
+        for parent in /mnt /var/tmp; do
+          [[ $(findmnt -no FSTYPE -T "$parent") == ext4 ]] || continue
+          (( $(df -B1 --output=avail "$parent" | tail -1) >= 17179869184 )) || continue
+          root=$(sudo mktemp -d "$parent/eaidk-gnu.XXXXXXXX")
+          sudo chown "$(id -u):$(id -g)" "$root"
+          echo "EAIDK_HOME=$root" >> "$GITHUB_ENV"
+          exit 0
+        done
+        df -hT
+        exit 1
+    - name: Build pinned GNU releases and test against trixie
+      shell: bash
+      run: |
+        set -euo pipefail
+        export JOBS=$(nproc)
+        bash tools/toolchain/build-gnu.sh
+        bash tools/toolchain/probe.sh
+    - name: Show failed build diagnostics
+      if: failure()
+      shell: bash
+      run: |
+        if [[ -n ${EAIDK_HOME:-} && -d $EAIDK_HOME/build ]]; then
+          find "$EAIDK_HOME/build" -maxdepth 3 -type f \( -name make.log -o -name configure.log -o -name install.log \) -exec tail -n 12 {} +
+        fi
