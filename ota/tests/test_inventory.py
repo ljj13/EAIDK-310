@@ -106,6 +106,38 @@ class Inventory(unittest.TestCase):
         self.raw = dict(fail_closed=False, selected=0, bootcount=0, upgrade_available=0,
                         records=[dict(usable=True),dict(usable=True)])
 
+    def offline(self):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(ota.cmd_offline_audit(SimpleNamespace(root=self.root)), 0)
+        return json.loads(out.getvalue())
+
+    def test_offline_merged_usr_and_corrupt_state(self):
+        self.rotation()
+        self.state.file.write_text('broken')
+        (self.root/'usr/lib').mkdir(parents=True)
+        (self.root/'lib').symlink_to('usr/lib')
+        self.mods.rename(self.root/'usr/lib/modules')
+        data = self.offline()
+        self.assertEqual(data['state'], 'OFFLINE')
+        self.assertIsNone(data['running'])
+        self.assertEqual(len(data['module_counts']), 4)
+        (self.root/'usr/lib/modules'/self.new/'test.ko').unlink()
+        with self.assertRaisesRegex(ValueError, 'missing module'):
+            self.offline()
+
+    def test_offline_requires_rescue_in_main(self):
+        (self.root/'lib').mkdir()
+        self.mods.rename(self.root/'lib/modules')
+        with self.assertRaisesRegex(ValueError, 'independent rescue'):
+            self.offline()
+
+    def test_offline_lib_escape(self):
+        (self.root/'lib').symlink_to('/usr/lib')
+        with self.assertRaisesRegex(ValueError, 'unexpected offline'):
+            self.offline()
+
     def test_protected_and_unknown(self):
         self.rotation()
         for name in (self.old, self.new, '../escape', '6.12.108-eaidk310-zramfix1'):

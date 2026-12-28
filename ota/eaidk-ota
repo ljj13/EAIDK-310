@@ -1066,12 +1066,17 @@ def kernel_inventory(boot, modules, state, running):
             raise ValueError(f'unknown kernel identity: {release}')
         roles.setdefault(release, []).append(role)
 
-    protect(running, 'RUNNING')
-    if state.file.is_symlink() or not state.file.is_file():
-        raise ValueError('missing or unsafe OTA state')
-    data = json.loads(state.file.read_text())
-    if not isinstance(data, dict) or data.get('state') not in STATES:
-        raise ValueError('unknown OTA state')
+    if state is None and running is None:
+        # A TF rescue session is not running the target kernel. A broken
+        # state.json must not prevent offline diagnosis of the boot files.
+        data = {'state': 'OFFLINE'}
+    else:
+        protect(running, 'RUNNING')
+        if state.file.is_symlink() or not state.file.is_file():
+            raise ValueError('missing or unsafe OTA state')
+        data = json.loads(state.file.read_text())
+        if not isinstance(data, dict) or data.get('state') not in STATES:
+            raise ValueError('unknown OTA state')
     for field in ('release', 'previous_release'):
         if data.get(field):
             protect(data[field], 'STATE:' + field)
@@ -1121,7 +1126,7 @@ def kernel_inventory(boot, modules, state, running):
         if not candidate or candidate != data.get('release'):
             raise ValueError('armed candidate mismatch')
         protect(candidate, 'ARMED')
-    for release in {running} | {e['release'] for e in entries}:
+    for release in ({running} if running else set()) | {e['release'] for e in entries}:
         counts[release] = audit_modules(checked_path(modules, release))
     installed = sorted(p.name for p in modules.iterdir() if KERNEL_ID.fullmatch(p.name))
     return dict(ok=True, running=running, stable=stable, state=data['state'],
@@ -1129,6 +1134,21 @@ def kernel_inventory(boot, modules, state, running):
                 boot_sha256=files, module_counts=counts,
                 available_bytes=dict(boot=shutil.disk_usage(boot).free,
                                      modules=shutil.disk_usage(modules).free))
+
+
+def cmd_offline_audit(args):
+    root = pathlib.Path(args.root).resolve(strict=True)
+    lib = root / 'lib'
+    if lib.is_symlink():
+        if os.readlink(lib) != 'usr/lib':
+            raise ValueError('unexpected offline lib link')
+        lib = checked_path(root, 'usr/lib')
+    result = kernel_inventory(checked_path(root, 'boot'), checked_path(lib, 'modules'), None, None)
+    if not any(e['menu'] == 'extlinux.conf' and e['refs'][0].startswith('/rescue/')
+               for e in result['entries']):
+        raise ValueError('missing independent rescue entry in main menu')
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return EXIT_OK
 
 
 def cmd_inventory(args):
@@ -2265,6 +2285,8 @@ def build_parser() -> argparse.ArgumentParser:
     stg.add_argument("bundle")
 
     sub.add_parser("inventory", aliases=['audit'], help="audit live boot references and module dependencies")
+    offline = sub.add_parser('audit-offline', help='check mounted eMMC boot chain from rescue TF')
+    offline.add_argument('root', help='mounted target root with boot partition mounted under boot/')
     retire = sub.add_parser('prune-kernels', help='retire one obsolete canonical kernel after normal reboot')
     retire.add_argument('release', nargs='?')
     retire.add_argument('--yes', action='store_true', help='apply with local authorization')
@@ -2320,6 +2342,7 @@ def main(argv=None) -> int:
     "install-trial-feed": cmd_install_trial_feed,
         "inspect": cmd_inspect, "verify": cmd_verify, "stage": cmd_stage,
         "inventory": cmd_inventory, "audit": cmd_inventory,
+        "audit-offline": cmd_offline_audit,
         "prune-kernels": cmd_prune_kernels,
         "status": cmd_status, "history": cmd_history,
         "prune-staging": cmd_prune_staging,

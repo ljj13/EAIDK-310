@@ -75,20 +75,27 @@ cmd_mount_root() {
 cmd_umount_root() { umount "$MNT/boot" 2>/dev/null; umount "$MNT"; echo "unmounted"; }
 
 cmd_extlinux_check() {
-    [[ -d $MNT/boot ]] || cmd_mount_root
-    local conf="$MNT/boot/extlinux/extlinux.conf"
-    [[ -f $conf ]] || fail "$conf missing"
-    python3 - "$conf" <<'PY'
-import re, sys
-text = open(sys.argv[1]).read()
-labels = re.findall(r"^label (\S+)", text, re.M)
-need = ["LINUX", "FDT", "INITRD", "APPEND"]
-for label in labels:
-    block = re.search(rf"(?ms)^label {re.escape(label)}$(.*?)(?=^label |\Z)", text)
-    missing = [k for k in need if not re.search(rf"^\s*{k}\s", block.group(1), re.M)]
-    print(f"{label}: {'OK' if not missing else 'MISSING ' + ','.join(missing)}")
-print(f"default: {re.search(r'^default (\S+)', text, re.M).group(1)}")
-PY
+    local mounted_root=0
+    boot_dev >/dev/null || exit 1
+    [[ ! -L $MNT ]] || fail 'unsafe mount point'
+    mkdir -p "$MNT" || fail 'cannot create mount point'
+    if ! findmnt -n -M "$MNT" >/dev/null; then
+        mount -o ro,noload "${EMMC}p2" "$MNT" || fail 'root mount failed'
+        mounted_root=1
+        trap 'umount "$MNT"' EXIT
+    fi
+    [[ $(findmnt -n -M "$MNT" -o SOURCE) == "${EMMC}p2" ]] || fail 'wrong root device'
+    [[ -d $MNT/boot && ! -L $MNT/boot ]] || fail 'unsafe boot mount point'
+    if ! findmnt -n -M "$MNT/boot" >/dev/null; then
+        mount -o ro,noload "${EMMC}p1" "$MNT/boot" || fail 'boot mount failed'
+        if ((mounted_root)); then
+            trap 'umount "$MNT/boot" && umount "$MNT"' EXIT
+        else
+            trap 'umount "$MNT/boot"' EXIT
+        fi
+    fi
+    [[ $(findmnt -n -M "$MNT/boot" -o SOURCE) == "${EMMC}p1" ]] || fail 'wrong boot device'
+    /usr/local/sbin/eaidk-ota audit-offline "$MNT"
 }
 
 cmd_bootstate() { exec eaidk-bootstate "$@"; }
