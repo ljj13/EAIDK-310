@@ -4,6 +4,24 @@ P7 turns "one clean clone + one version number" into a verifiable release
 candidate.  The engine is [`tools/release-kernel.py`](../tools/release-kernel.py)
 (`tools/release-kernel.sh` is a thin wrapper).
 
+## Daily Linux 6.18.y candidates
+
+[`linux-lts`](../.github/workflows/linux-lts.yml) runs at 03:23 UTC and via
+`gh workflow run linux-lts.yml --ref main`. Use `-f rebuild=true` for a
+same-version rebuild. It compares kernel.org with published, non-prerelease
+kernel bundle assets; equal versions normally stop after the check job.
+The comparison is numeric, not a choice of board configuration.
+
+New patch versions use reviewed wifi3 inputs in a disposable checkout.
+P7 checks archive SHA256 and the pinned signing fingerprint over the
+uncompressed tar before use. An unexpected signer, source drift or failed
+invariant requires investigation. Inspect the first failed step and P7 log
+tail. Successful candidates are retained 14 days; verify `sha256sum -c
+SHA256SUMS` in the extracted artifact and review the config and version
+diffs. No workflow credentials for a board, write permission, stable
+promotion or deployment are required. Before any board trial, review the
+target's actual stable hashes, boot arguments and root identity separately.
+
 ## Architecture
 
 For `6.18.71-eaidk310-wifi3` and later wifi3 patches, use the full release ID:

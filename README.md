@@ -3,18 +3,20 @@
 | | |
 | --- | --- |
 | Board | OpenAILab EAIDK-310 · Rockchip RK3328 · 1 GiB · HBD08G 8 GiB eMMC |
-| OS | Debian 13 |
-| **Stable kernel** | **6.18.55-eaidk310-zramfix1** (extlinux default) |
-| Previous known-good | 6.18.54-eaidk310-zramfix1 |
+| OS | Debian 13.8 |
+| **Stable kernel** | **6.18.71-eaidk310-wifi3** (extlinux default) |
+| Previous known-good | 6.18.55-eaidk310-wifi3 |
 | Rescue | 6.12.108-eaidk310-zramfix1 |
 | Historical | 6.12.111-eaidk310-zramfix1 (source/release archive) |
 | Bootloader | U-Boot 2024.07-rc1 **failsafe-raw** (raw dual-copy bootstate + trial watchdog) |
 | OTA backend | **RAW_REDUNDANT** |
 | Hang recovery | DesignWare hardware watchdog (28.6 s) armed on candidate trials only |
-| Latest release | **v2026.10.07** |
-| Kernel OTA | **PRODUCTION_READY** — remote, unattended |
+| Kernel OTA | RAW trial and recovery; local authorization required for boot mutations |
 
-Latest binaries: [GitHub Release v2026.10.07](https://github.com/ljj13/EAIDK-310/releases/tag/v2026.10.07)
+Published binaries: [GitHub Releases](https://github.com/ljj13/EAIDK-310/releases).
+Match the **full** kernel release: the v2026.10.07 zramfix1 bundle is not
+the wifi3 fallback. The unchanged U-Boot assets are in
+[v2026.10.06](https://github.com/ljj13/EAIDK-310/releases/tag/v2026.10.06).
 
 ## OTA flow
 
@@ -28,6 +30,7 @@ verify bundle (22 checks, manifest-exhaustive)
   -> trial boot: hardware watchdog armed, bootcount incremented
   -> health (critical boot + remote/network layers)
   -> commit  (clear trial, promote extlinux default)
+  -> ordinary reboot and audit before retiring obsolete releases
 ```
 
 Failure handling:
@@ -47,6 +50,15 @@ Every abnormal state fails closed to the stable entry.
 
 ## Real-board validation
 
+On 2026-12-28 the 6.18.71 wifi3 bundle passed a watched trial, health,
+commit and a separate normal boot. Ethernet, SSH, Tailscale, WireGuard
+over wstunnel, IPv4 NAT and native IPv6 recovered. The old 6.18.54
+installation was retired only after that boot. Rescue files are under
+`/boot/rescue/6.12.108-eaidk310-zramfix1/`; `/boot/dtb` no longer points
+into the retired 6.8.4 package. This was not a rescue boot test.
+
+Historical validation across releases (faults not reinjected on 6.18.71):
+
 * normal 6.18 stable boot (unarmed, serial-verified, no trial marker)
 * candidate boot path (cmdline trial marker proves sysboot of
   `extlinux-candidate.conf`)
@@ -60,16 +72,14 @@ Every abnormal state fails closed to the stable entry.
 * remote 6.18.54 OTA performed end to end
 * /lib/modules persistent install (the first-attempt incident and fix)
 
-**279 automated tests** (OTA framework, bootstate operators, backend
-routing, U-Boot patch invariants, sandbox state matrices, kernel
-pipeline suites) plus **4 real-board validation classes**.
+Run `make test verify` for repository checks. Hardware and materialized
+source checks have separate prerequisites; skips are not passes.
 
 ## Repository layout
 
 ```text
-kernel/       per-version pipelines: config, DTS, patches, build/verify
-              scripts, source locks (6.18.54 = current, 6.12.111 =
-              previous known-good, 6.12.108 = rescue reference)
+kernel/       common/wifi3-v1 templates, versioned config, DTS, metadata,
+              source locks and frozen historical build trees
 bootloader/   U-Boot v2024.07-rc1 pipeline: source lock, patches
               0001-0004 (board DTS, fail-closed bootcount, raw dual-copy
               bootstate driver, armed-only trial watchdog), audits
@@ -126,7 +136,7 @@ in [docs/P7-BUILD-PIPELINE-AUDIT.md](docs/P7-BUILD-PIPELINE-AUDIT.md).
 
 ## Quick start
 
-* Build the current kernel: [kernel/linux-6.18.55-zramfix1/](kernel/linux-6.18.55-zramfix1/)
+* Build [6.18.71 wifi3](kernel/linux-6.18.71-eaidk310-wifi3/): `sudo python3 tools/release-kernel.py 6.18.71-eaidk310-wifi3` on a provisioned Linux host
 * OTA framework and runbooks: [ota/README.md](ota/README.md)
 * U-Boot failsafe variants and patch stack: [bootloader/u-boot-eaidk310/](bootloader/u-boot-eaidk310/)
 * Recovery models: [docs/emmc-recovery.md](docs/emmc-recovery.md),
@@ -134,18 +144,18 @@ in [docs/P7-BUILD-PIPELINE-AUDIT.md](docs/P7-BUILD-PIPELINE-AUDIT.md).
 
 ## Safety boundary
 
-Unattended **kernel** OTA is enabled.  It never touches the bootloader
+Automated builds stop at candidate artifacts. Kernel OTA never touches the bootloader
 chain.  U-Boot, idbloader, BL31/ATF, the GPT and the raw bootstate
 layout ABI are separate high-risk infrastructure: changing them requires
 an independent review, on-site serial access and a written
 backup/recovery procedure (see ota/docs/FLASH-PLAN-P36.md).
 
-## Hardware status (validated on 6.18.55)
+## Hardware status (6.18.71)
 
-Working: eMMC, Ethernet, USB, RTC (via network time), thermal, cpufreq,
-zram (LZ4), nftables, hardware watchdog, SSH/Tailscale.
-Unresolved: onboard Wi-Fi (SDIO power-sequencing experiment did not
-restore it), Bluetooth, ST7789 display panel.
+Verified: eMMC boot, Ethernet, zram (LZ4), watchdog handoff and remote access.
+The wifi3 suffix preserves the SDIO 1-bit and power sequencing changes;
+onboard Wi-Fi and Bluetooth remain unresolved. No new physical qualification
+of USB3/UAS, HDMI, audio, GPU, battery-backed RTC or ST7789 is claimed.
 
 ## Incident note
 

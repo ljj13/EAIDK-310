@@ -6,7 +6,7 @@ Production status:
 FAILSAFE_BOOT_BACKEND=RAW_REDUNDANT
 KERNEL_OTA_FRAMEWORK=PRODUCTION_READY
 REMOTE_OTA_ELIGIBLE=YES
-UNATTENDED_REMOTE_OTA_ELIGIBLE=YES     (kernel OTA only)
+BOOT_MUTATIONS_REQUIRE_LOCAL_AUTHORIZATION=YES
 ```
 
 Rollback backend is the `failsafe-raw` U-Boot variant: a raw dual-copy
@@ -64,6 +64,17 @@ is the only clean stop; the feeder implements this.
 | `arm` | arm the raw backend for one candidate trial |
 | `commit` | clear trial + record promotion |
 | `rollback` | clear trial + record rollback |
+| `inventory` / `audit` | inspect running release, menu references, roles and module trees |
+| `prune-staging --keep 0` | preview collection of unprotected staging data; protected objects do not consume the keep count |
+| `prune-kernels <full-release>` | preview retirement of one obsolete managed installation |
+
+Pruning defaults to dry-run. Inspect the reasons before adding `--yes`.
+Use `eaidk-ota --backend raw` on the RAW board. Never infer the previous
+kernel from a version prefix or staging history. After promotion perform a
+separate normal boot, verify committed RAW state and health, then obtain
+fresh local authorization bound to the current stable entry for kernel
+retirement. Recheck `audit` afterward. Keep the independent rescue assets
+and any DTB shared by an experimental entry. Staging GC is not uninstall.
 
 `eaidk-bootstate` (raw/ext4 bootstate operator):
 
