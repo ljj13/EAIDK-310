@@ -24,12 +24,27 @@ filesystem, journal or U-Boot environment dependency.
 Record (512 bytes): magic `EA310BS1`, format version, bootcount,
 `upgrade_available`, candidate slot/label, monotonic sequence (u32 LE),
 CRC32 over bytes 0–507.  Selection: usable = magic ∧ version ∧ CRC;
-highest sequence wins; equal-sequence conflicts reject both copies.
-Store always writes the copy that is **not** selected, so a torn write
-costs at most the newest increment.  Any unreadable, corrupt, conflicting
-or identity-mismatched state fails closed to the stable boot and is never
-rewritten.  The device identity gate (eMMC manfid `0xd6`, product
-`HBD08G`, minimum capacity) refuses all writes on unknown hardware.
+the newer sequence wins by [signed 32-bit delta](../bootloader/u-boot-eaidk310/docs/EMMC-RAW-REGION.md);
+equal-sequence conflicts reject both copies.
+U-Boot falls back to stable on a device identity mismatch, sector read error,
+no usable copy or conflict. The hardware gate checks eMMC manfid `0xd6`,
+product `HBD08G` and minimum capacity `0x1d2000000` bytes. DIAG is never a vote.
+
+**One valid copy is enough for U-Boot.** A readable sector with a bad CRC
+is different from an I/O error. If a newer committed record is lost, a
+surviving `bootcount/upgrade_available` of `0/1` can start another trial
+after a successful store. A surviving `1/1` increments past `bootlimit=1`
+and routes to stable. CRC validates bytes, not freshness.
+
+The RAW-only Linux helper requires two valid copies for mutations. Arm
+rejects an already armed state and reserves five sequence increments for
+arm, trial, rollback and two clear writes. It writes the non-selected copy.
+Clear commits to the other sector first. If the selected
+record was armed it then commits the original sector too, so a completed
+clear in that case leaves two committed records. This is **not** an atomic
+two-sector transaction: interruption can leave an older armed copy. A legacy
+pair is not migrated by inspection. After errors inspect both sectors and
+stop before another trial; see [recovery](../docs/emmc-recovery.md).
 
 ## Watchdog trial chain
 
@@ -45,7 +60,7 @@ U-Boot armed trial
 
 A candidate that panics, hangs or never reaches the feeder stops the
 feed; the watchdog resets the SoC; the next boot exceeds `bootlimit=1`
-and `altbootcmd` boots the previous known-good.  A plain `close()` does
+and `altbootcmd` boots the still-stable extlinux DEFAULT. A plain `close()` does
 NOT stop a U-Boot-started watchdog (it fires ~28 s later) — magic `'V'`
 is the only clean stop; the feeder implements this.
 
@@ -72,36 +87,53 @@ Pruning defaults to dry-run. Inspect the reasons before adding `--yes`.
 Use `eaidk-ota --backend raw` on the RAW board. Never infer the previous
 kernel from a version prefix or staging history. After promotion perform a
 separate normal boot, verify committed RAW state and health, then obtain
-fresh local authorization bound to the current stable entry for kernel
-retirement. Recheck `audit` afterward. Keep the independent rescue assets
+fresh local authorization for kernel retirement. Recheck `audit` afterward.
+Keep the independent rescue assets
 and any DTB shared by an experimental entry. Staging GC is not uninstall.
 
-`eaidk-bootstate` (raw/ext4 bootstate operator):
+`eaidk-bootstate` requires explicit `--backend raw` after the subcommand.
+For read-only diagnosis on the identified board:
+
+```sh
+eaidk-bootstate inspect --backend raw --raw-device /dev/mmcblk2 --strict --json
+```
 
 | command | purpose |
 | --- | --- |
 | `inspect` | decode records A/B (+ breadcrumb), report selection and fail-closed state |
-| `arm` / `clear` | write armed / committed records (atomic, flock, block devices read-only unless `--allow-block-write`) |
+| `arm` / `clear` | low-level, locked sector updates; use the authorized OTA workflow for production, not direct writes |
 | `simulate` | model consecutive U-Boot boots against the current state |
 
-Backends: `NoBackend` (default; every boot mutation refused),
-`BootcountFsBackend` (BOOTCOUNT_EXT file on /boot; alternative, built,
-not installed) and `RawBootstateBackend` (active).  Activation requires
-`/boot/eaidk-ota/BACKEND` to name the backend; anything unexpected
-degrades to NoBackend.
+`RawBootstateBackend` is the only supported backend. A missing or unknown
+`/boot/eaidk-ota/BACKEND` marker is not permission to write. The installed
+marker must name `RawBootstateBackend 1`; `NoBackend` denotes refusal, not
+a storage implementation. An explicit backend selection is not authorization.
+The ext4 bootcount file backend is **RETIRED**. Old markers, file paths and
+CLI options do not select RAW. Do not create a marker to work around refusal.
 
 ## Safety
 
-Every boot mutation requires a locally-issued authorization token
-optionally bound to stable/candidate/bundle/backend; remote sessions can
-never mint one.  Install refuses to overwrite existing boot files or
+Only the physical console can issue a local authorization token. For
+`install-candidate`, `arm`/`try`, `commit` and `rollback`, the token must
+match **all four** values: stable extlinux DEFAULT label (`--stable`), full
+candidate release (`--candidate`), staged digest (`--bundle-sha256`) and
+backend (`RAW_REDUNDANT`, bound by `authorize-local`). Missing, unbound or
+expired tokens are insufficient. Reauthorize on the new boot as needed.
+
+If menu promotion succeeded but clear failed, **only a commit retry** may
+accept either the original stable label or the already promoted label, and
+only when DEFAULT is now that exact candidate. The other three bindings
+must still match. `rollback` refuses a changed DEFAULT; it cannot undo menu
+promotion by clearing a counter. `prune-kernels --yes` retains its separate
+local authorization and post-reboot retirement checks; it does not require
+the candidate tuple.
+
+Install refuses to overwrite existing boot files or
 module trees with different content.  Kernel OTA never touches U-Boot,
 idbloader, BL31/ATF, the GPT or the raw bootstate layout ABI.
 
-History of the P3.5/P3.6 investigation phases:
-[docs/history/README-p35-p36-era.md](docs/history/README-p35-p36-era.md).
-Current flash/recovery plans:
-[docs/FLASH-PLAN-P36.md](docs/FLASH-PLAN-P36.md),
-[docs/P3.6-ONSITE-RUNBOOK.md](docs/P3.6-ONSITE-RUNBOOK.md),
+Current recovery guidance: [eMMC recovery](../docs/emmc-recovery.md).
+Historical investigations and rehearsal evidence (not activation instructions):
+[P3.5/P3.6](docs/history/README-p35-p36-era.md),
 [docs/PHASE9-WATCHDOG.md](docs/PHASE9-WATCHDOG.md),
 [docs/REHEARSAL-PLANS.md](docs/REHEARSAL-PLANS.md).

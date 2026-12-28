@@ -26,7 +26,7 @@ class Patch0003StaticInvariants(unittest.TestCase):
         self.assertEqual(
             json.loads(LOCK.read_text(encoding="utf-8"))["commit"], COMMIT)
 
-    def test_touches_exactly_five_files(self):
+    def test_touches_exactly_four_files(self):
         files = {a for a, b in re.findall(
             r"^diff --git a/(\S+) b/(\S+)$", self.patch, re.MULTILINE)}
         self.assertEqual(files, {
@@ -34,7 +34,6 @@ class Patch0003StaticInvariants(unittest.TestCase):
             "drivers/bootcount/Kconfig",
             "drivers/bootcount/Makefile",
             "drivers/bootcount/bootcount_eaidk310_raw.c",
-            "include/configs/rk3328_common.h",
         })
 
     def test_does_not_touch_control_handoff_or_candidate_a(self):
@@ -95,13 +94,30 @@ class Patch0003StaticInvariants(unittest.TestCase):
             '/extlinux/extlinux-candidate.conf; fi; bootflow scan"', cfg)
         self.assertNotIn("CONFIG_BOOTCOUNT_EXT=y", cfg)
 
-    def test_header_guard_covers_both_backends(self):
-        diff = self._diff("include/configs/rk3328_common.h")
-        self.assertIn(
-            "+#if defined(CONFIG_BOOTCOUNT_EXT) || "
-            "defined(CONFIG_BOOTCOUNT_EAIDK310_RAW)", diff)
-        # bootcount_file must stay ext4-only
-        self.assertIn("+#ifdef CONFIG_BOOTCOUNT_EXT", diff)
+    def test_patch_0002_only_adds_raw_stable_menu_policy(self):
+        policy = (PATCH.parent / '0002-failsafe-stable-env.patch').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'^diff --git a/(\S+) b/(\S+)$', policy, re.M),
+                         [('include/configs/rk3328_common.h', 'include/configs/rk3328_common.h')])
+        self.assertIn('+#ifdef CONFIG_BOOTCOUNT_EAIDK310_RAW', policy)
+        self.assertIn('altbootcmd=sysboot mmc 0:1 ext2 ${scriptaddr} /extlinux/extlinux.conf;', policy)
+        self.assertIn('"bootflow scan\\0"', policy)
+        self.assertIn('+\tCFG_EAIDK310_FAILSAFE_ENV_SETTINGS', policy)
+        self.assertNotIn('CONFIG_BOOTCOUNT_EXT', policy)
+        self.assertNotIn('bootcount_file', policy)
+
+    def test_only_raw_failsafe_target_remains(self):
+        scripts = PROJECT_DIR / 'scripts'
+        self.assertEqual([p.name for p in scripts.glob('build-cross-failsafe*.sh')],
+                         ['build-cross-failsafe-raw.sh'])
+        builder = (scripts / 'build-cross-failsafe-raw.sh').read_text(encoding='utf-8')
+        self.assertIn('eaidk310-failsafe-raw-rk3328_defconfig', builder)
+        self.assertNotIn('eaidk310-failsafe-fs-rk3328_defconfig', builder)
+        for path in PATCH.parent.glob('*.patch'):
+            self.assertIn(path.name, builder)
+            text = path.read_text(encoding='utf-8')
+            self.assertNotIn('bootcount.bin', text)
+            self.assertNotIn('eaidk310-failsafe-fs-rk3328_defconfig', text)
+            self.assertNotIn('+CONFIG_BOOTCOUNT_EXT=y', text)
 
     def test_lba_constants_match_linux_tool(self):
         """Cross-artifact invariant: bootloader and operator tool must agree
@@ -124,12 +140,6 @@ class Patch0003StaticInvariants(unittest.TestCase):
         body = pattern.search(self.patch).group("body")
         return "\n".join(line[1:] for line in body.splitlines()
                          if line.startswith("+") and not line.startswith("+++"))
-
-    def _diff(self, path: str) -> str:
-        pattern = re.compile(
-            rf"diff --git a/{re.escape(path)} b/{re.escape(path)}\n"
-            rf"(?P<body>.*?)(?=\ndiff --git |\Z)", re.DOTALL)
-        return pattern.search(self.patch).group("body")
 
 
 if __name__ == "__main__":

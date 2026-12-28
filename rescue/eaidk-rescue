@@ -98,7 +98,11 @@ cmd_extlinux_check() {
     /usr/local/sbin/eaidk-ota audit-offline "$MNT"
 }
 
-cmd_bootstate() { exec eaidk-bootstate "$@"; }
+cmd_bootstate() {
+    (($# == 0)) || fail 'bootstate is inspect-only; no arguments allowed'
+    boot_dev >/dev/null || exit 1
+    exec eaidk-bootstate inspect --backend raw --raw-device "$EMMC" --strict --json
+}
 
 cmd_kernel_install() {
     local bundle="" apply=0

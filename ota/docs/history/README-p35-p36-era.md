@@ -1,5 +1,9 @@
 # P3.5 — eaidk-ota: fail-safe kernel OTA framework (design)
 
+> **RETIRED**: the ext4 bootcount experiment, CLI and markers below are
+> preserved as historical evidence only. The [current OTA interface](../../README.md)
+> supports only RAW_REDUNDANT.
+
 ## Scope of this round
 
 `FAILSAFE_BOOT_BACKEND=RAW_REDUNDANT` (production).  This round shipped the userspace framework

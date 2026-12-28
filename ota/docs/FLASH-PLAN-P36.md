@@ -1,5 +1,10 @@
 # P3.6 fail-safe U-Boot — future on-site flash plan (DO NOT EXECUTE REMOTELY)
 
+> **RETIRED — do not execute.** The file backend and the proposed FIT
+> packaging below are historical, not instructions for the RAW board.
+> See the [LOADER format](../../docs/build-uboot.md#deployment-format) and
+> [current recovery model](../../docs/emmc-recovery.md).
+
 This document is a **plan only**.  Every step requires the operator to be
 physically present with: serial console (CH340, 1.5M 8N1), power control,
 and ideally a prepared rescue SD.  No step may run over Tailscale/SSH.

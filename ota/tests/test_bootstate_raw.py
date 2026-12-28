@@ -14,6 +14,7 @@ import os
 import pathlib
 import struct
 import subprocess
+import tempfile
 import unittest
 import zlib
 
@@ -38,10 +39,11 @@ def enc(seq, bootcount, upgrade_available, slot=0, label=b""):
     return bytes(buf)
 
 
-@unittest.skipUnless(os.name == "nt", "Windows WSL integration tests")
 class RawTestBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if os.name != 'nt':
+            return
         ok = subprocess.run(
             ["wsl", "-d", "Ubuntu-24.04", "-u", "Fog", "--", "bash", "-c",
              "command -v python3 >/dev/null"],
@@ -50,14 +52,24 @@ class RawTestBase(unittest.TestCase):
             raise unittest.SkipTest("WSL python3 unavailable")
 
     def wsl(self, command: str, timeout: int = 120) -> subprocess.CompletedProcess:
+        if os.name != 'nt':
+            return subprocess.run(['bash', '-c', command], text=True,
+                                  capture_output=True, timeout=timeout)
         return subprocess.run(
             ["wsl", "-d", "Ubuntu-24.04", "-u", "Fog", "--", "bash", "-c", command],
             text=True, capture_output=True, timeout=timeout)
 
     def setUp(self):
-        self.work = f"{WSL_BASE}/{self.id().split('.')[-1]}"
-        r = self.wsl(f"rm -rf {self.work} && mkdir -p {self.work}")
-        self.assertEqual(r.returncode, 0, r.stderr)
+        if os.name == 'nt':
+            r = self.wsl('mktemp -d /tmp/eaidk-raw-XXXXXXXX')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.work = r.stdout.strip()
+            self.assertRegex(self.work, r'^/tmp/eaidk-raw-[a-zA-Z0-9]+$')
+            self.addCleanup(self.wsl, f'rm -rf -- {self.work}')
+        else:
+            work = tempfile.TemporaryDirectory()
+            self.addCleanup(work.cleanup)
+            self.work = work.name
         self.image = f"{self.work}/prefix.img"
 
     def make_image(self, a: bytes = None, b: bytes = None):
@@ -107,27 +119,25 @@ class RawToolTests(RawTestBase):
                      f"inspect --strict --backend raw --raw-image {self.image}")
         self.assertEqual(r.returncode, 2)
 
-    def test_arm_writes_record_a_seq1(self):
-        self.make_image()
+    def test_arm_writes_other_record_seq1(self):
+        self.make_image(enc(0, 0, 0), enc(0, 0, 0))
         r = self.run_tool("arm --label 6.18.54-rc")
         self.assertEqual(r.returncode, 0, r.stderr)
-        a, b = self.read_records()
+        b, a = self.read_records()
         self.assertEqual(a[0:8], b"EA310BS1")
         self.assertEqual(a[9], 0)          # bootcount 0
         self.assertEqual(a[10], 1)         # armed
         self.assertEqual(struct.unpack_from("<I", a, 12)[0], 1)  # seq 1
         self.assertTrue(a[16:].startswith(b"6.18.54-rc"))
-        self.assertEqual(b, bytes(512))    # B untouched
+        self.assertEqual(b, enc(0, 0, 0))    # original selected sector untouched
 
     def test_arm_then_clear_rotates_copies(self):
-        self.make_image()
+        self.make_image(enc(0, 0, 0), enc(0, 0, 0))
         self.assertEqual(self.run_tool("arm").returncode, 0)
         self.assertEqual(self.run_tool("clear").returncode, 0)
         a, b = self.read_records()
-        # arm wrote A(seq1, armed); clear selects A and writes the OTHER copy
-        self.assertEqual(a[10], 1)
-        self.assertEqual(b[10], 0)         # committed
-        self.assertEqual(struct.unpack_from("<I", b, 12)[0], 2)
+        self.assertEqual(a, enc(2, 0, 0))
+        self.assertEqual(b, enc(3, 0, 0))
 
     def test_arm_refuses_on_block_device_without_flag(self):
         # raw-device path without --allow-block-write must refuse writes
@@ -243,7 +253,7 @@ class RawPowerLossTests(RawTestBase):
 
     def test_torn_store_cannot_bootloop_forever(self):
         # arm, then simulate: candidate attempt -> fallback within 2 boots
-        self.make_image()
+        self.make_image(enc(0, 0, 0), enc(0, 0, 0))
         self.assertEqual(self.run_tool("arm").returncode, 0)
         route = self.boots_until_route([], limit=4)
         self.assertEqual(route, "altbootcmd(stable)")

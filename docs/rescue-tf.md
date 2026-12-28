@@ -3,10 +3,9 @@
 ## Logical rescue kernel (current)
 
 6.12.108-eaidk310-zramfix1 is the designated **rescue** kernel: it stays
-installed as the last extlinux entry on eMMC and is never removed.  It
-is reached manually (serial boot-menu selection, or after the stable and
-previous-known-good entries both fail) — not by normal OTA rollbacks,
-which target the previous known-good (6.12.111).
+installed as a protected extlinux entry on eMMC. Select it by label over
+serial, not by menu order. A failed RAW_REDUNDANT trial normally targets
+the unpromoted stable DEFAULT, not the rescue entry.
 
 A prepared rescue TF card is an independent boot path: U-Boot's
 `boot_targets=mmc1 mmc0 …` scans the SD before eMMC, so a card with a
@@ -22,8 +21,7 @@ and boot test remain physical steps
 ## Bootloader-level failure (on-site only)
 
 If eMMC cannot boot at all: rescue SD (above), serial console
-(ttyS2 1500000 8N1) or Maskrom USB recovery.  Region map, checklists and
-the recovery matrix: [ota/docs/FLASH-PLAN-P36.md](../ota/docs/FLASH-PLAN-P36.md).
+(ttyS2 1500000 8N1) or Maskrom USB recovery. See [eMMC recovery](emmc-recovery.md).
 
 ## Historical baseline
 

@@ -1,0 +1,26 @@
+diff --git a/include/configs/rk3328_common.h b/include/configs/rk3328_common.h
+--- a/include/configs/rk3328_common.h
++++ b/include/configs/rk3328_common.h
+@@ -22,11 +22,21 @@
+ 	"kernel_comp_addr_r=0x08000000\0" \
+ 	"kernel_comp_size=0x2000000\0"
+ 
++/* RAW trial overflow: use the stable extlinux menu before bootflow. */
++#ifdef CONFIG_BOOTCOUNT_EAIDK310_RAW
++#define CFG_EAIDK310_FAILSAFE_ENV_SETTINGS \
++	"altbootcmd=sysboot mmc 0:1 ext2 ${scriptaddr} /extlinux/extlinux.conf; " \
++	"bootflow scan\0"
++#else
++#define CFG_EAIDK310_FAILSAFE_ENV_SETTINGS
++#endif
++
+ #define CFG_EXTRA_ENV_SETTINGS \
+ 	ENV_MEM_LAYOUT_SETTINGS \
+ 	"fdtfile=" CONFIG_DEFAULT_FDT_FILE "\0" \
+ 	"partitions=" PARTS_DEFAULT \
+ 	ROCKCHIP_DEVICE_SETTINGS \
+-	"boot_targets=" BOOT_TARGETS "\0"
++	"boot_targets=" BOOT_TARGETS "\0" \
++	CFG_EAIDK310_FAILSAFE_ENV_SETTINGS
+ 
+ #endif

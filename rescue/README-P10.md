@@ -16,7 +16,7 @@ written and boot-tested; everything before that is done and verified).
 ## Layout
 
 GPT, first partition at LBA 24576; loader windows identical to the eMMC
-boot geometry (`ota/docs/FLASH-PLAN-P36.md`): idbloader @ LBA 64,
+boot geometry ([LOADER layout](../docs/build-uboot.md#deployment-format)): idbloader @ LBA 64,
 u-boot.itb @ LBA 16384 — so `boot_targets=mmc1…` boots the card without
 touching eMMC.  p1 = 512 MiB ext4 `/boot`, p2 = ext4 `/`.
 
@@ -51,11 +51,17 @@ SHA-256 `859da2c33fa9b020056be5a8de83589586fce2dd84d594f571c06deece3130a7`
 ## On-card toolkit: `eaidk-rescue`
 
 `status`, `gpt`, `fsck` (eMMC both partitions, refuses while mounted),
-`mount-root`/`umount-root`, `extlinux-check`, `bootstate` (RAW bootstate
-inspect via the installed `eaidk-bootstate`), `kernel-install
+`mount-root`/`umount-root`, `extlinux-check`, `bootstate`, `kernel-install
 BUNDLE.tar.zst [--yes]` (dry-run default), and `uboot-restore FILE
 --window {idbloader|uboot} --yes` — the only raw writer; requires all
 three arguments plus typing `RESTORE`, then verifies the readback.
+
+In the current toolkit, `eaidk-rescue bootstate` takes **no arguments**.
+It runs read-only `eaidk-bootstate inspect --backend raw` against the
+configured eMMC with `--strict --json`. It never forwards write options or
+falls back to a file backend. On error preserve the output and stop; see
+[eMMC recovery](../docs/emmc-recovery.md). Older card images are not updated
+by a source change.
 
 ## Remaining physical steps
 

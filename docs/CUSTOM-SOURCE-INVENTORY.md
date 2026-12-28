@@ -31,19 +31,16 @@ Canonical presentation: **Linux 6.18.54 (STABLE)**; the 6.12.108 /
 | 0001 | `configs/eaidk310-control-rk3328_defconfig` | A | yes | yes | patch body | base variant |
 | 0001 | `configs/eaidk310-sdio-handoff-rk3328_defconfig` | A | yes | yes | patch body | experimental |
 | 0001 | `arch/arm/dts/Makefile` | C | no | no | patch hunk | registers the two DTB variants |
-| 0002 | `configs/eaidk310-failsafe-fs-rk3328_defconfig` | A | yes | yes | patch body | ALTERNATIVE / NOT PRODUCTION BACKEND |
-| 0002 | `drivers/bootcount/bootcount_ext.c` | C | no | no | patch hunk | fail-closed hardening of the alternative ext4 backend |
-| 0002 | `include/configs/rk3328_common.h` | C | no | no | patch hunk | BOOTCOUNT_EXT env glue |
+| 0002 | `include/configs/rk3328_common.h` | C | no | no | patch hunk | stable `altbootcmd` under `CONFIG_BOOTCOUNT_EAIDK310_RAW` |
 | 0003 | `configs/eaidk310-failsafe-raw-rk3328_defconfig` | A | yes | yes | patched tree (0003 + 0004) | production failsafe entry point |
 | 0003 | `drivers/bootcount/bootcount_eaidk310_raw.c` | A | yes | yes | patched tree (0003 + 0004) | RAW_REDUNDANT boot-state driver (production backend) |
 | 0003 | `drivers/bootcount/Kconfig` | C | no | no | patch hunk | `BOOTCOUNT_EAIDK310_RAW` + raw config options |
 | 0003 | `drivers/bootcount/Makefile` | C | no | no | patch hunk | builds the raw driver |
-| 0003 | `include/configs/rk3328_common.h` | C | no | no | patch hunk | EAIDK310_RAW env glue |
 | 0004 | `configs/eaidk310-failsafe-raw-rk3328_defconfig` | C | yes (own file) | yes (same mirror as 0003) | patched tree | enables DesignWare watchdog for armed trials |
 | 0004 | `drivers/bootcount/Kconfig` | C | no | no | patch hunk | `SYS_BOOTCOUNT_TRIAL_WDT_TIMEOUT_MS` |
 | 0004 | `drivers/bootcount/bootcount_eaidk310_raw.c` | C | yes (own file) | yes (same mirror as 0003) | patched tree | starts the trial watchdog for armed candidate boots only |
 | 0004 | `drivers/watchdog/designware_wdt.c` | C | no | no | patch hunk | prefer DT clock with `CFG_DW_WDT_CLOCK_KHZ` fallback |
-| 0004 | `include/configs/rk3328_common.h` | C | no | no | patch hunk | trial-watchdog env glue |
+| 0004 | `include/configs/rk3328_common.h` | C | no | no | patch hunk | watchdog clock fallback |
 
 Mirrored U-Boot files (byte-exact, enforced):
 
@@ -54,7 +51,6 @@ Mirrored U-Boot files (byte-exact, enforced):
 - custom-src/u-boot/arch/arm/dts/rk3328-eaidk310-sdio-handoff-u-boot.dtsi
 - custom-src/u-boot/configs/eaidk310-control-rk3328_defconfig
 - custom-src/u-boot/configs/eaidk310-sdio-handoff-rk3328_defconfig
-- custom-src/u-boot/configs/eaidk310-failsafe-fs-rk3328_defconfig
 - custom-src/u-boot/configs/eaidk310-failsafe-raw-rk3328_defconfig
 - custom-src/u-boot/drivers/bootcount/bootcount_eaidk310_raw.c
 

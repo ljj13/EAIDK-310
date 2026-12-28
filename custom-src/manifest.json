@@ -66,15 +66,6 @@
     },
     {
       "component": "u-boot",
-      "upstream_path": "configs/eaidk310-failsafe-fs-rk3328_defconfig",
-      "mirror_path": "custom-src/u-boot/configs/eaidk310-failsafe-fs-rk3328_defconfig",
-      "source_patch": "0002-failsafe-bootcount-fs.patch",
-      "method": "patch-new-file",
-      "role": "alternative",
-      "sha256": "5f3f804e024602f43814aac36cf4fcbe98403fbc60e163db74fdca25e70753b1"
-    },
-    {
-      "component": "u-boot",
       "upstream_path": "configs/eaidk310-failsafe-raw-rk3328_defconfig",
       "mirror_path": "custom-src/u-boot/configs/eaidk310-failsafe-raw-rk3328_defconfig",
       "source_patch": "0003-failsafe-raw-bootstate.patch",

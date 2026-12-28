@@ -1,9 +1,10 @@
 # EAIDK-310 eMMC prefix audit & raw boot-state region (P3.6-B)
 
-Evidence-backed map of eMMC user-area LBA 0 … 0x8000 (0 … 16 MiB), the
-candidate raw boot-state sectors, and the write-safety argument.  All
-claims below were verified against four independent artifacts plus a live
-read-only board check on 2026-10-01; nothing was written to the board.
+The layout evidence below is a **pre-activation** snapshot of eMMC user-area
+LBA 0 … 0x8000 (0 … 16 MiB) from four artifacts and a read-only board check
+on 2026-10-01. The historical zero gaps are not free space. RAW_REDUNDANT
+uses 512-byte A/B records at `0x6400`/`0x7800` and a diagnostic breadcrumb
+at `0x6C00` (observability only, never used in sequence selection).
 
 ## Evidence sources
 
@@ -39,7 +40,7 @@ Zone separation: record A sits ≥ 650 sectors (325 KiB) past ATF copy #1 and
 record B sits ≥ 655 sectors past ATF copy #2, with 5,120 sectors (2.5 MiB)
 between A and B — different eMMC erase groups by a wide margin.
 
-## Why 12–16 MiB is provably out of every known write path
+## Historical write-path audit before RAW activation
 
 1. **Migration tooling (E6)**: the runbook's success criteria REQUIRE
    `12–16 MiB == 870A6910…3902` (locked "baseline tail") — the tool treats
@@ -58,8 +59,8 @@ between A and B — different eMMC erase groups by a wide margin.
    valid armed record is ~2⁻³² and the refashed system is the vendor one
    anyway (our U-Boot and OTA no longer present).
 6. Any *partial* overwrite (loader-repair tools touching ATF copies):
-   records sit hundreds of KiB away from the ATF extents; and any corruption
-   of our two sectors is caught by CRC32 → fail-closed stable.
+    records sit hundreds of KiB away from the ATF extents. CRC32 rejects
+    damaged records but cannot establish whether a surviving copy is stale.
 
 ## Bootstate record format (v1, 512 B, little-endian)
 
@@ -76,27 +77,25 @@ off  size  field
 508  4     crc32 over bytes 0..507 (zlib poly = U-Boot crc32())
 ```
 
-Selection: usable = magic ∧ version ∧ crc.  Highest sequence wins; equal
-sequences with differing payload reject BOTH copies (fail closed).  Store
-never touches the selected copy — the write targets the other sector with
-sequence+1, so a torn write costs at most the newest increment and the
-surviving copy keeps counting (no uncounted candidate trials).  If the
-store cannot persist, `bootcount_stored` stays 0 and the compiled policy
-stays on stable.
+Selection: usable = magic ∧ version ∧ crc. With two usable copies the
+driver starts at A and selects B only if `int32_t(seq_B - seq_A) > 0`
+(32-bit subtraction). This picks the larger sequence for normal adjacent
+records. Equal sequences with differing payload reject BOTH copies; the
+Linux helper refuses writes for sequence spans of `0x80000000` or more. U-Boot
+stores to the other sector with sequence+1. A failed store cannot set
+`bootcount_stored=1` for a candidate. A successful sector read with a bad
+CRC can expose the older valid record: a surviving `0/1` (bootcount/upgrade)
+may repeat a trial; `1/1` increments past `bootlimit=1` and rolls back.
+See [Linux clear semantics](../../../ota/README.md#bootstate-layout).
 
 Device identity gate (hardware only): eMMC must report
-manfid `0xd6`, product name `HBD08G`, capacity ≥ `0x1d1f000000` —
-verified against the live CID `d60103484244303847390e14d12f5655` (E5) and
-factory `metadata.txt` (E1).  Any mismatch → no reads count, no writes,
-stable boot.
+manfid `0xd6`, product name `HBD08G`, capacity ≥ `0x1d2000000` bytes
+(production defconfig). On mismatch the driver refuses the trial.
 
 ## Update obligations for future tooling (flash-flow §9)
 
-* Any new full-prefix/full-image flash path MUST, after writing, either
-  preserve LBAs 0x6400/0x7800 or explicitly reinitialize them to zeros
-  (SAFE = stable, upgrade_available=0).
-* `eaidk310_emmc_lib.py` migration runs after a bootstate exists must
-  accept `baseline-tail == zeros OR valid SAFE records` in addition to the
-  locked `870A6910…` baseline, or snapshot/restore the two sectors around
-  the migration.
+* Protect all three reserved sectors. Do not apply pre-activation zero-tail
+  assumptions to live media. Blank records are **invalid**, not committed
+  records, and cannot be armed as a valid pair. Stop on unexpected state;
+  do not initialize sectors as part of an OTA or automatic recovery.
 * Ordinary U-Boot updates (8–12 MiB window) need no change.

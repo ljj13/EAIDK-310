@@ -9,7 +9,7 @@
 | Rescue | 6.12.108-eaidk310-zramfix1 |
 | Historical | 6.12.111-eaidk310-zramfix1 (source/release archive) |
 | Bootloader | U-Boot 2024.07-rc1 **failsafe-raw** (raw dual-copy bootstate + trial watchdog) |
-| OTA backend | **RAW_REDUNDANT** |
+| Only supported OTA bootstate backend | **RAW_REDUNDANT** |
 | Hang recovery | DesignWare hardware watchdog (28.6 s) armed on candidate trials only |
 | Kernel OTA | RAW trial and recovery; local authorization required for boot mutations |
 
@@ -39,14 +39,17 @@ Failure handling:
 candidate panic / hang / userspace failure
   -> hardware watchdog reset (or panic reset)
   -> bootcount exceeds bootlimit
-  -> altbootcmd -> previous known-good via its extlinux entry
+  -> altbootcmd -> stable extlinux DEFAULT (not yet promoted)
   -> network + Tailscale come back automatically
 ```
 
 Rollback state lives in two CRC32-protected 512-byte records on audited
 raw eMMC sectors (LBA 0x6400/0x7800) plus a diagnostic breadcrumb sector
 (LBA 0x6C00) — no dependency on any filesystem or U-Boot environment.
-Every abnormal state fails closed to the stable entry.
+An identity failure, read error, no valid copy or conflicting equal sequences
+prevents a trial. One valid copy still counts, even if it is an older armed
+record. See [selection and recovery](ota/README.md#bootstate-layout).
+The ext4 bootcount backend is **RETIRED**; U-Boot still reads `/boot` on ext4.
 
 ## Real-board validation
 
@@ -81,7 +84,7 @@ source checks have separate prerequisites; skips are not passes.
 kernel/       common/wifi3-v1 templates, versioned config, DTS, metadata,
               source locks and frozen historical build trees
 bootloader/   U-Boot v2024.07-rc1 pipeline: source lock, patches
-              0001-0004 (board DTS, fail-closed bootcount, raw dual-copy
+              0001-0004 (board DTS, stable fallback env, raw dual-copy
               bootstate driver, armed-only trial watchdog), audits
 custom-src/   human-readable mirror of the project-owned C/DTS sources
               (byte-exact vs the patch stack; see below)
@@ -138,7 +141,7 @@ in [docs/P7-BUILD-PIPELINE-AUDIT.md](docs/P7-BUILD-PIPELINE-AUDIT.md).
 
 * Build [6.18.71 wifi3](kernel/linux-6.18.71-eaidk310-wifi3/): `sudo python3 tools/release-kernel.py 6.18.71-eaidk310-wifi3` on a provisioned Linux host
 * OTA framework and runbooks: [ota/README.md](ota/README.md)
-* U-Boot failsafe variants and patch stack: [bootloader/u-boot-eaidk310/](bootloader/u-boot-eaidk310/)
+* U-Boot failsafe-raw build and patch stack: [bootloader/u-boot-eaidk310/](bootloader/u-boot-eaidk310/)
 * Recovery models: [docs/emmc-recovery.md](docs/emmc-recovery.md),
   [docs/rescue-tf.md](docs/rescue-tf.md)
 
@@ -148,7 +151,7 @@ Automated builds stop at candidate artifacts. Kernel OTA never touches the bootl
 chain.  U-Boot, idbloader, BL31/ATF, the GPT and the raw bootstate
 layout ABI are separate high-risk infrastructure: changing them requires
 an independent review, on-site serial access and a written
-backup/recovery procedure (see ota/docs/FLASH-PLAN-P36.md).
+backup/recovery procedure (see [recovery boundaries](docs/emmc-recovery.md)).
 
 ## Hardware status (6.18.71)
 

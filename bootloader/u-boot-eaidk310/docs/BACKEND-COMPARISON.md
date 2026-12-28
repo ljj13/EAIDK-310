@@ -1,5 +1,11 @@
 # Fail-safe boot backend comparison & decision (P3.6-B §8/§12)
 
+> **Historical decision record. Candidate A: RETIRED.** Neither the ext4
+> file backend nor its fallback procedure is supported. The comparison
+> below describes the original patches, preserved at tag `v2026.12.28`.
+> Use the [current RAW-only build](../../../docs/build-uboot.md) and
+> [recovery guide](../../../docs/emmc-recovery.md).
+
 Candidates (both built from pinned `v2024.07-rc1@38ea74d6`, both keep
 `CONFIG_BOOTCOUNT_BOOTLIMIT=1`, compiled `bootlimit`/`altbootcmd`/dual-condition
 `bootcmd` policy, zero persistent-environment dependency):

@@ -5,7 +5,7 @@ Design contract (P3.5):
   - fail closed: every boot-chain mutation requires explicit local
     (physical console) authorization; remote sessions can never authorize.
   - fail-safe boot backend is a hard prerequisite for `try`/`arm`.
-    Current backend status: BLOCKED (see `try` refusal message).
+    RAW_REDUNDANT only; no marker, no activation.
   - atomic writes: every persisted file is written via tmp+fsync+rename.
   - structured: all commands support --json; exit codes are stable.
 
@@ -63,16 +63,11 @@ STATES = (
     "HEALTHY", "COMMITTED", "ROLLBACK_PENDING", "ROLLED_BACK", "FAILED",
 )
 
-# Fail-safe boot backend status.  BLOCKED until a U-Boot with a proven
-# rollback mechanism is installed AND validated by on-site fault injection.
+# A supported protocol does not imply that the board is provisioned.
 FAILSAFE_BOOT_BACKEND = "RAW_REDUNDANT"
 FAILSAFE_BOOT_BACKEND_REASON = (
-    "RawBootstateBackend (P3.6-B failsafe-raw U-Boot, dual-copy bootstate "
-    "at eMMC LBA 0x6400/0x7800 + diagnostic breadcrumb at 0x6C00) flashed "
-    "and validated by remote bootstrap 2026-10-01: CHECKPOINT_1/2/3 PASS "
-    "(unarmed stable boot, marker-proof candidate path, real panic "
-    "rollback to 111 stable).  Roles: 108=RESCUE, 111=STABLE/default, "
-    "6.18.54=CANDIDATE (staged)."
+    "RawBootstateBackend unavailable: failsafe-raw U-Boot must be flashed and validated "
+    "and the matching eaidk-ota/BACKEND marker must be present."
 )
 
 
@@ -106,112 +101,19 @@ class NoBackend(BootBackend):
         return FAILSAFE_BOOT_BACKEND_REASON
 
 
-class BootcountFsBackend(BootBackend):
-    """P3.6 candidate-A backend: U-Boot BOOTCOUNT_EXT + eaidk-bootstate.
-
-    Boot trial state lives in a 4-byte record at <boot>/eaidk-ota/
-    bootcount.bin, shared with U-Boot's bootcount_ext driver.  This backend
-    only activates when the fail-safe U-Boot install marker exists on the
-    boot filesystem (written by the future on-site flash procedure);
-    selection otherwise degrades to NoBackend (fail closed).
-    """
-
-    name = "BootcountFsBackend"
-    MARKER_REL = "eaidk-ota/BACKEND"
-    STATE_REL = "eaidk-ota/bootcount.bin"
-    MARKER_CONTENT = "BootcountFsBackend 1"
-
-    def __init__(self, boot_dir: pathlib.Path, tool: str = "eaidk-bootstate"):
-        self.boot_dir = pathlib.Path(boot_dir)
-        self.tool = tool
-
-    def marker_path(self) -> pathlib.Path:
-        return self.boot_dir / self.MARKER_REL
-
-    def state_path(self) -> pathlib.Path:
-        return self.boot_dir / self.STATE_REL
-
-    def available(self) -> bool:
-        try:
-            return self.marker_path().read_text(
-                encoding="utf-8").strip() == self.MARKER_CONTENT
-        except OSError:
-            return False
-
-    def unavailable_reason(self) -> str:
-        return (f"{self.name} is not installed: missing or invalid marker "
-                f"{self.marker_path()}. The fail-safe U-Boot (P3.6 candidate "
-                "A) must be flashed and validated on-site first.")
-
-    def _run_bootstate(self, subcommand: str) -> subprocess.CompletedProcess:
-        return run([self.tool, subcommand, str(self.state_path()), "--json"])
-
-    @staticmethod
-    def fs_has_metadata_csum(dumpe2fs_output: str) -> bool:
-        """U-Boot v2024.07 ext4fs_write() refuses ext4 filesystems with the
-        metadata_csum feature (drivers/../fs/ext4/ext4_write.c).  On such a
-        filesystem the bootcount increment can never persist, so an armed
-        trial would repeat forever -- arm must refuse up front."""
-        for line in dumpe2fs_output.splitlines():
-            if line.startswith("Filesystem features:"):
-                return "metadata_csum" in line
-        return False
-
-    def _boot_fs_metadata_csum(self):
-        """True/False when the boot filesystem is detectable, None when not
-        (PC/fixture mode or missing tools) -- the gate only fires on proof."""
-        dev = run(["findmnt", "-no", "SOURCE",
-                   str(self.boot_dir)]).stdout.strip()
-        if not dev or not pathlib.Path(dev).exists():
-            return None
-        r = run(["dumpe2fs", "-h", dev])
-        if r.returncode != 0:
-            return None
-        return self.fs_has_metadata_csum(r.stdout)
-
-    def arm(self) -> dict:
-        if self._boot_fs_metadata_csum():
-            raise BackendError(
-                f"{self.boot_dir} filesystem has ext4 metadata_csum: U-Boot "
-                "v2024.07 cannot write the bootcount there, so a candidate "
-                "trial would repeat forever without a working fallback. "
-                "Remedy on-site BEFORE arming: umount /boot && e2fsck -f "
-                "<dev> && tune2fs -O ^metadata_csum <dev> && e2fsck -f "
-                "<dev> && mount /boot (see ota/docs/FLASH-PLAN-P36.md).")
-        r = self._run_bootstate("arm")
-        if r.returncode != 0:
-            raise BackendError(
-                f"eaidk-bootstate arm failed: {r.stdout.strip()} {r.stderr.strip()}")
-        return json.loads(r.stdout)
-
-    def clear(self) -> dict:
-        r = self._run_bootstate("clear")
-        if r.returncode != 0:
-            raise BackendError(
-                f"eaidk-bootstate clear failed: {r.stdout.strip()} {r.stderr.strip()}")
-        return json.loads(r.stdout)
-
-    def inspect(self) -> dict:
-        r = self._run_bootstate("inspect")
-        if r.returncode != 0:
-            raise BackendError(
-                f"eaidk-bootstate inspect failed: {r.stdout.strip()} {r.stderr.strip()}")
-        return json.loads(r.stdout)
-
-
 class RawBootstateBackend(BootBackend):
     """P3.6-B candidate-B backend: U-Boot bootcount_eaidk310_raw + the raw
     dual-copy record pair on fixed eMMC sectors (LBA 0x6400 / 0x7800).
 
     State lives in two CRC32-protected 512-byte records inside the
     unpartitioned 12-16 MiB tail -- no filesystem involvement at all.
-    Activation requires the fail-safe U-Boot install marker exactly like
-    the ext4 backend; writes additionally flow through eaidk-bootstate's
+    Activation requires the fail-safe U-Boot install marker.
+    Writes additionally flow through eaidk-bootstate's
     --allow-block-write gate and only ever target the two audited sectors.
     """
 
     name = "RawBootstateBackend"
-    STATE_REL = "eaidk-ota/BACKEND"  # marker shared with BootcountFsBackend
+    STATE_REL = "eaidk-ota/BACKEND"
 
     def __init__(self, boot_dir: pathlib.Path, tool: str = "eaidk-bootstate",
                  raw_device: str = "/dev/mmcblk2"):
@@ -226,9 +128,11 @@ class RawBootstateBackend(BootBackend):
         return self.boot_dir / self.STATE_REL
 
     def available(self) -> bool:
+        marker = self.marker_path()
         try:
-            return self.marker_path().read_text(
-                encoding="utf-8").strip() == f"{self.name} 1"
+            return (not marker.parent.is_symlink() and not marker.is_symlink()
+                    and marker.is_file() and marker.read_bytes() in
+                    (b"RawBootstateBackend 1", b"RawBootstateBackend 1\n"))
         except OSError:
             return False
 
@@ -237,55 +141,64 @@ class RawBootstateBackend(BootBackend):
                 f"{self.marker_path()}. The failsafe-raw U-Boot (P3.6-B "
                 "candidate B) must be flashed and validated on-site first.")
 
-    def _run_bootstate(self, subcommand: str, extra: list) -> subprocess.CompletedProcess:
+    def _run_bootstate(self, subcommand: str) -> dict:
+        if not self.available():
+            raise BackendError(self.unavailable_reason())
         cmd = [self.tool, subcommand, "--backend", "raw",
-               "--raw-device", self.raw_device,
-               "--allow-block-write", "--json"] + extra
-        return run(cmd)
+               "--raw-device", self.raw_device, "--json"]
+        if subcommand in ("arm", "clear"):
+            cmd.append("--allow-block-write")
+        r = run(cmd)
+        if r.returncode != 0:
+            raise BackendError(
+                f"eaidk-bootstate raw {subcommand} failed: {r.stdout.strip()} {r.stderr.strip()}")
+        state = json.loads(r.stdout)
+        if not isinstance(state, dict):
+            raise BackendError("invalid raw response")
+        if subcommand != "inspect":
+            if (not valid_pair(state) or state.get("bootcount") != 0
+                    or state.get("upgrade_available") != int(subcommand == "arm")):
+                raise BackendError(f"unexpected raw {subcommand} readback")
+            if subcommand == "clear" and any(
+                    (rec.get("upgrade_available"), rec.get("bootcount")) != (0, 0)
+                    for rec in state["records"]):
+                raise BackendError("raw clear left a stale armed record")
+        return state
 
     def arm(self) -> dict:
-        r = self._run_bootstate("arm", [])
-        if r.returncode != 0:
-            raise BackendError(
-                f"eaidk-bootstate raw arm failed: {r.stdout.strip()} {r.stderr.strip()}")
-        return json.loads(r.stdout)
+        return self._run_bootstate("arm")
 
     def clear(self) -> dict:
-        r = self._run_bootstate("clear", [])
-        if r.returncode != 0:
-            raise BackendError(
-                f"eaidk-bootstate raw clear failed: {r.stdout.strip()} {r.stderr.strip()}")
-        return json.loads(r.stdout)
+        return self._run_bootstate("clear")
 
     def inspect(self) -> dict:
-        r = self._run_bootstate("inspect", [])
-        if r.returncode != 0:
-            raise BackendError(
-                f"eaidk-bootstate raw inspect failed: {r.stdout.strip()} {r.stderr.strip()}")
-        return json.loads(r.stdout)
+        return self._run_bootstate("inspect")
+
+
+def valid_pair(state):
+    records = state.get("records")
+    if not (state.get("fail_closed") is False and isinstance(records, list)
+            and len(records) == 2 and state.get("selected") in (0, 1)):
+        return False
+    for rec in records:
+        if (not isinstance(rec, dict) or rec.get("usable") is not True
+                or not isinstance(rec.get("sequence"), int)
+                or rec.get("upgrade_available") not in (0, 1)
+                or (not rec["upgrade_available"] and rec.get("bootcount") != 0)):
+            return False
+    selected = records[state["selected"]]
+    return (abs(records[0]["sequence"] - records[1]["sequence"]) < 0x80000000
+            and all(selected.get(k) == state.get(k)
+                    for k in ("sequence", "bootcount", "upgrade_available")))
 
 
 def select_backend(boot_dir: pathlib.Path, choice: str = "auto",
                    tool: str = "eaidk-bootstate",
                    raw_device: str = "/dev/mmcblk2") -> BootBackend:
     """Backend selection is fail closed: anything unexpected -> NoBackend."""
-    if choice == "none":
-        return NoBackend()
-    if choice == "bootcount-fs":
-        return BootcountFsBackend(boot_dir, tool)
-    if choice == "raw":
-        return RawBootstateBackend(boot_dir, tool, raw_device)
-    # auto: the /boot marker names the activated backend; no marker (or an
-    # unknown one) means NoBackend on the board
-    marker = pathlib.Path(boot_dir) / "eaidk-ota" / "BACKEND"
-    try:
-        content = marker.read_text(encoding="utf-8").strip()
-    except OSError:
-        return NoBackend()
-    if content == f"{BootcountFsBackend.name} 1":
-        return BootcountFsBackend(boot_dir, tool)
-    if content == f"{RawBootstateBackend.name} 1":
-        return RawBootstateBackend(boot_dir, tool, raw_device)
+    backend = RawBootstateBackend(boot_dir, tool, raw_device)
+    if choice == "raw" or (choice == "auto" and backend.available()):
+        return backend
     return NoBackend()
 
 
@@ -1567,6 +1480,8 @@ def prearm_contract(boot_dir: pathlib.Path, state_dir: pathlib.Path,
         add("candidate_conf_parseable", False, str(exc)[:160])
     add("candidate_conf_identity_matches_plan",
         bool(identity) and identity.get("marker") == marker
+        and identity.get("release") == release and identity.get("bundle_sha256") == bundle_sha
+        and identity.get("backend") == FAILSAFE_BOOT_BACKEND
         and identity.get("conf_sha256") == (sha256_file(conf) if conf.is_file() else ""),
         f"state marker={identity.get('marker', 'none')}")
     add("candidate_conf_refs_expected_image",
@@ -1628,19 +1543,18 @@ def prearm_contract(boot_dir: pathlib.Path, state_dir: pathlib.Path,
              and stable["default"] in stable["labels"]),
         f"default={stable.get('default') if stable else 'unreadable'}")
 
-    backend_marker = boot / "eaidk-ota" / "BACKEND"
     add("backend_identity_pass",
-        backend_marker.is_file()
-        and backend_marker.read_text(encoding="utf-8").strip().split()[:1] == [backend_name])
-    safe = False
-    if isinstance(raw_state, dict):
-        reason = str(raw_state.get("reason", ""))
-        if raw_state.get("fail_closed") and "does not exist" not in reason:
-            safe = False
-        elif raw_state.get("upgrade_available"):
-            safe = identity.get("release") == release
-        else:
-            safe = True
+        backend_name == RawBootstateBackend.name and RawBootstateBackend(boot).available())
+    armed = state.get("state") == "ARMED"
+    safe = (isinstance(raw_state, dict) and raw_state.get("fail_closed") is False
+            and raw_state.get("bootcount") == 0
+            and raw_state.get("upgrade_available") == int(armed))
+    if armed:
+        prior = state.get("bootstate") or {}
+        safe = (safe and prior.get("sequence") is not None
+                and prior.get("sequence") == raw_state.get("sequence")
+                and prior.get("selected") == raw_state.get("selected")
+                and state.get("backend") == backend_name)
     add("raw_state_currently_safe", safe, json.dumps(raw_state or {})[:80])
 
     if not watchdog_gates:
@@ -1978,6 +1892,30 @@ def _backend_or_refusal(args):
     return backend, None
 
 
+def _bound_candidate(args, data, *, committing=False):
+    """Require the same four-way physical authorization as installation."""
+    release = data.get("release")
+    digest = data.get("bundle_sha256")
+    if not release or not digest:
+        return fail_exit(EXIT_AUTH, "missing candidate identity")
+    stable = current_default_entry(pathlib.Path(args.boot_dir))["default"]
+    identity = data.get("candidate_identity") or {}
+    auth = LocalAuthorization(args.run_dir, args.config_dir)
+    # A retry following successful menu promotion but failed clear may be
+    # bound to either the original default or the already promoted label.
+    old = identity.get("stable_default")
+    promoted = committing and stable == f"rockchip-kernel-{release}"
+    if not stable or (identity and old != stable and not promoted):
+        return fail_exit(EXIT_AUTH, "stale candidate: stable default changed")
+    expected = dict(candidate=release, bundle_sha256=digest, backend=FAILSAFE_BOOT_BACKEND)
+    ok, why = auth.binding_ok(**expected, stable=stable)
+    if not ok and promoted and old:
+        ok, why = auth.binding_ok(**expected, stable=old)
+    if not ok:
+        return fail_exit(EXIT_AUTH, why)
+    return None
+
+
 def cmd_install_trial_feed(args) -> int:
     """Install the trial watchdog feeder (P8.2): binary + systemd unit with
     the trial-cmdline condition, then enable it.  Persistent infrastructure
@@ -2025,7 +1963,7 @@ def cmd_try(args) -> int:
                          f"(current: {data.get('state')})")
     release = data.get("release")
     bundle_sha = data.get("bundle_sha256") or ""
-    raw_state = backend.inspect() if hasattr(backend, "inspect") else None
+    raw_state = backend.inspect()
     checks = prearm_contract(pathlib.Path(args.boot_dir),
                              pathlib.Path(args.state_dir),
                              release, bundle_sha, backend.name, raw_state,
@@ -2034,6 +1972,7 @@ def cmd_try(args) -> int:
                              feeder_bin=getattr(args, "trial_feed_bin", None),
                              feeder_unit=getattr(args, "trial_feed_unit", None),
                              watchdog_dev=getattr(args, "watchdog_dev", None))
+    checks.append(("raw_redundant_pair_valid", valid_pair(raw_state), ""))
     failed = [c for c in checks if not c[1]]
     if failed:
         print("ARM_REFUSED (raw bootstate untouched):")
@@ -2042,10 +1981,13 @@ def cmd_try(args) -> int:
         passed = [name for name, ok, _ in checks if ok]
         print(f"  {len(passed)}/{len(checks)} contract checks passed")
         return fail_exit(EXIT_AUTH, "pre-arm candidate contract failed")
+    refusal = _bound_candidate(args, data)
+    if refusal is not None:
+        return refusal
     for name, _, _ in checks:
         print(f"  PASS  {name}")
     if data.get("state") == "ARMED":
-        bootstate = backend.inspect()
+        bootstate = raw_state
         print(f"already armed via {backend.name}; bootstate unchanged "
               f"(bootcount={bootstate.get('bootcount')}, "
               f"upgrade_available={bootstate.get('upgrade_available')})")
@@ -2120,6 +2062,16 @@ def cmd_commit(args) -> int:
     backend, refusal = _backend_or_refusal(args)
     if refusal is not None:
         return refusal
+    refusal = _bound_candidate(args, data, committing=True)
+    if refusal is not None:
+        return refusal
+    raw = backend.inspect()
+    if not valid_pair(raw):
+        return fail_exit(EXIT_BACKEND, "commit requires a valid RAW pair")
+    if raw["sequence"] > 0xffffffff - (2 if raw["upgrade_available"] else 1):
+        return fail_exit(EXIT_BACKEND, "insufficient sequence budget for RAW clear")
+    if raw.get("bootcount", 0) > 1:
+        return fail_exit(EXIT_CONFLICT, "trial already exceeded bootlimit")
     try:
         # flip the extlinux default BEFORE clearing the bootstate: if this
         # fails the trial machinery stays intact and the board keeps
@@ -2153,6 +2105,9 @@ def cmd_rollback(args) -> int:
                                  "FAILED", "ROLLBACK_PENDING"):
         return fail_exit(EXIT_CONFLICT,
                          f"rollback not applicable in state {data.get('state')}")
+    refusal = _bound_candidate(args, data)
+    if refusal is not None:
+        return refusal
     try:
         bootstate = backend.clear()
     except BackendError as exc:
@@ -2283,7 +2238,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--watchdog-dev", default="/dev/watchdog0")
     p.add_argument("--config-dir", default=DEFAULT_CONFIG_DIR)
     p.add_argument("--run-dir", default=DEFAULT_RUN_DIR)
-    p.add_argument("--backend", choices=("auto", "none", "bootcount-fs", "raw"),
+    p.add_argument("--backend", choices=("auto", "none", "raw"),
                    default="auto",
                    help="fail-safe boot backend (auto reads the "
                         "eaidk-ota/BACKEND marker on the boot filesystem; "

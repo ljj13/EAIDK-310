@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# P3.6-B candidate B builder: control reference + failsafe-raw variant
+# Production builder: control reference + failsafe-raw variant
 # (raw dual-copy bootstate on fixed eMMC sectors, patch 0003 on top of
 # 0001+0002).  Builds only read the pinned source and write ordinary files
 # under OUTPUT_DIR; no block device access, no dd, no eMMC writes.
@@ -9,7 +9,7 @@ set -euo pipefail
 readonly script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 readonly project_dir="$(dirname -- "$script_dir")"
 readonly patch_0001="$project_dir/patches/0001-arm-dts-add-eaidk310-variants.patch"
-readonly patch_0002="$project_dir/patches/0002-failsafe-bootcount-fs.patch"
+readonly patch_0002="$project_dir/patches/0002-failsafe-stable-env.patch"
 readonly patch_0003="$project_dir/patches/0003-failsafe-raw-bootstate.patch"
 readonly patch_0004="$project_dir/patches/0004-trial-watchdog.patch"
 
@@ -112,7 +112,7 @@ for symbol in \
 		exit 1
 	}
 done
-# candidate B must NOT pull the ext4 bootstate writer
+# RAW must NOT pull the ext4 bootstate writer
 if grep -qx 'CONFIG_BOOTCOUNT_EXT=y' "$raw_config"; then
 	echo "failsafe-raw must not enable BOOTCOUNT_EXT" >&2
 	exit 1

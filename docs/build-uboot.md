@@ -5,9 +5,15 @@ Source: upstream `v2024.07-rc1` pinned at `38ea74d6d5c05224acdb03f799897c1bdd56f
 ## Patch stack (applied in order by the build scripts)
 
 1. `0001-arm-dts-add-eaidk310-variants.patch` — board DTS (control + sdio-handoff)
-2. `0002-failsafe-bootcount-fs.patch` — fail-closed `BOOTCOUNT_EXT` + compiled boot policy (candidate A backend, built, not installed)
+2. `0002-failsafe-stable-env.patch` — include the stable `altbootcmd` only when the RAW driver is enabled
 3. `0003-failsafe-raw-bootstate.patch` — `bootcount_eaidk310_raw` dual-copy driver, raw sectors LBA `0x6400`/`0x7800`, identity gate
 4. `0004-trial-watchdog.patch` — armed-only hardware watchdog start (DesignWare, 30 s TOP), clock fallback
+
+`failsafe-raw` is the only production target. `CONFIG_BOOTCOUNT_LIMIT` is
+the common counter framework; it still enforces `bootlimit=1`.
+`CONFIG_BOOTCOUNT_EXT` (file-backed counter) is **RETIRED**. This does not
+remove ext4 reads for the normal extlinux menu. To reproduce the old
+comparison use tag `v2026.12.28` with its own scripts and patch stack.
 
 ## Build
 

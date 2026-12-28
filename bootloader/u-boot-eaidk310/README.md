@@ -1,10 +1,10 @@
-# EAIDK310 U-Boot Wi-Fi handoff experiment
+# EAIDK-310 U-Boot — failsafe-raw
 
-本目录为 EAIDK310 生成两个 U-Boot v2024.07-rc1 变体：`control` 使用正确板级描述但关闭 Wi-Fi SDIO；`sdio-handoff` 仅额外启用 GPIO1_C2 pwrseq 与 125MHz SDIO。两者用于验证作者成功镜像是否依赖 U-Boot 对无线模组的上电交接。
+唯一生产目标为 `failsafe-raw`，OTA 状态后端为 **RAW_REDUNDANT**。在 Linux 主机按[构建说明](../../docs/build-uboot.md)运行 `scripts/build-cross-failsafe-raw.sh`，同时生成 `control` 对照。构建不会部署到设备。
 
-P3.6 新增第三个变体 `failsafe-bootcount-fs`（candidate A）：在 control 之上加入 `BOOTCOUNT_EXT` 引导计数文件后端（4 字节状态文件，`/eaidk-ota/bootcount.bin`）、`CMD_SYSBOOT`、compiled default env 启动策略（`bootlimit=1` / candidate `bootcmd` / stable `altbootcmd`），并对 `bootcount_ext.c` 做 fail-closed 加固（缺失/损坏/超限状态一律回退 stable，绝不写回）。设计、审计与刷写方案见 `docs/FAILSAFE-BOOT.md` 与 `ota/docs/FLASH-PLAN-P36.md`；构建用 `scripts/build-cross-failsafe.sh`（同时产出 control 基准做二进制/DTB/默认 env 对照）。
+补丁按顺序应用：0001 板级描述及对照配置；0002 为 RAW 配置保留稳定菜单 `altbootcmd`；0003 注册 RAW 驱动及生产配置；0004 接管试验 watchdog。保留公共计数框架 `CONFIG_BOOTCOUNT_LIMIT`、`bootlimit=1` 和 ext4 读取。文件计数后端 `BOOTCOUNT_EXT` 已 **RETIRED**，旧实验只在历史版本复现，见[决策记录](docs/BACKEND-COMPARISON.md)。
 
-P3.6-B 新增第四个变体 `failsafe-raw`（candidate B）：自定义 `bootcount_eaidk310_raw` 驱动（patch 0003），把双副本 CRC32 保护的 512 字节 bootstate 记录放在 eMMC 12–16 MiB 无分区尾带（LBA 0x6400/0x7800，经四镜像+板端只读复核审计，见 `docs/EMMC-RAW-REGION.md`）——完全脱离文件系统/journal/持久 env，掉电语义"至多丢最新一次更新"。设备身份门（manfid 0xd6 + `HBD08G` + 容量）不符即 fail-closed。两候选对比与最终推荐见 `docs/BACKEND-COMPARISON.md`（推荐 RAW_REDUNDANT）。构建用 `scripts/build-cross-failsafe-raw.sh`。两候选目前均**只构建未刷写**；control/sdio-handoff 产物与 0001 补丁保持字节不动。
+`bootcount_eaidk310_raw` 在 eMMC 上使用两份 512 字节记录（LBA `0x6400`、`0x7800`）。`0x6C00` 仅用于诊断。设备身份不符时拒绝试验；单份记录 CRC 失效时，另一份仍可生效，包括旧的 armed 状态。详见[扇区布局及判定规则](docs/EMMC-RAW-REGION.md)和[恢复说明](../../docs/emmc-recovery.md)。
 
 ## 安全边界
 
@@ -33,7 +33,9 @@ sudo apt-get install --no-install-recommends \
 
 板上已经配置 384 MiB zram。为避免 1GiB 内存系统在链接阶段发生内存压力，原生构建固定使用 `-j1`。
 
-## 构建
+## 历史 Wi-Fi 交接实验构建（非生产）
+
+以下命令从 `bootloader/` 运行。`control` 关闭 Wi-Fi SDIO；`sdio-handoff` 额外启用 GPIO1_C2 pwrseq 与 125MHz SDIO。两者只用于对照无线模组的上电交接。
 
 在 EAIDK310 Debian/ARM64 上：
 

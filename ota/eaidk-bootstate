@@ -1,34 +1,10 @@
 #!/usr/bin/env python3
-"""eaidk-bootstate - boot-state file operator for the EAIDK-310 fail-safe boot.
+"""EAIDK-310 RAW_REDUNDANT v1. No provisioning or file-backend fallback.
 
-The fail-safe U-Boot variant (P3.6, candidate A) persists OTA boot state in a
-4-byte file on the /boot ext4 filesystem, read/written by U-Boot's
-BOOTCOUNT_EXT driver (drivers/bootcount/bootcount_ext.c, pinned
-v2024.07-rc1@38ea74d6).  This tool is the Linux-side operator for the SAME
-file, with byte-identical semantics:
-
-    offset 0  u8  magic             = 0xBD
-    offset 1  u8  version           = 1
-    offset 2  u8  bootcount
-    offset 3  u8  upgrade_available
-
-U-Boot only accepts the file when it is EXACTLY 4 bytes with correct magic
-and version (otherwise: fail closed to the stable boot, no write-back).
-This tool therefore refuses to write anything but a well-formed 4-byte
-record and never writes partial files (tmp + fsync + rename + dir fsync).
-
-Commands:
-  inspect   <file>                     report current on-disk state
-  arm       <file>                     write bootcount=0, upgrade_available=1
-  clear     <file>                     write bootcount=0, upgrade_available=0
-  simulate  <file> [options]           model U-Boot boots against the file
-
-Exit codes:
-  0  success (including inspect of a missing/corrupt file: that IS the state)
-  1  usage / I/O error
-  2  --strict inspect: file missing or not well-formed
+The OTA orchestrator owns candidate validation and local authorization.
+Only regular fixtures and the identified board eMMC are valid targets.
 """
-
+import stat
 import argparse
 import fcntl
 import json
@@ -37,10 +13,6 @@ import pathlib
 import struct
 import sys
 import zlib
-
-MAGIC = 0xBD
-VERSION = 1
-RECORD_LEN = 4
 
 ARMED = 1
 COMMITTED = 0
@@ -109,7 +81,7 @@ def raw_parse(record: bytes) -> dict:
 
 
 def raw_select(records: list) -> dict:
-    """Dual-copy selection: highest usable sequence; equal-sequence
+    """Dual-copy selection: U-Boot signed delta; equal-sequence
     conflicts with different payload reject BOTH copies (fail closed)."""
     parsed = [raw_parse(r) for r in records]
     usable = [i for i, p in enumerate(parsed) if p["usable"]]
@@ -117,7 +89,11 @@ def raw_select(records: list) -> dict:
         return {"selected": -1, "parsed": parsed,
                 "state": {"bootcount": 0, "upgrade_available": 0,
                           "fail_closed": True}}
-    best = max(usable, key=lambda i: parsed[i]["sequence"])
+    best = usable[0]
+    if len(usable) == 2:
+        delta = (parsed[1]['sequence'] - parsed[0]['sequence']) & RAW_SEQ_MAX
+        if 0 < delta < 0x80000000:
+            best = 1
     if len(usable) == 2 and \
             parsed[0]["sequence"] == parsed[1]["sequence"] and \
             records[0][:RAW_CRC_OFFSET] != records[1][:RAW_CRC_OFFSET]:
@@ -135,51 +111,67 @@ def raw_select(records: list) -> dict:
                       "fail_closed": False}}
 
 
+def check_emmc(path, info, capacity):
+    if path != pathlib.Path('/dev/mmcblk2'):
+        raise RawFormatError('unexpected eMMC path')
+    sysfs = pathlib.Path('/sys/class/block/mmcblk2')
+    def attr(name):
+        return (sysfs / name).read_text(encoding='ascii').strip()
+    if (attr('dev') != f'{os.major(info.st_rdev)}:{os.minor(info.st_rdev)}'
+            or attr('device/type') != 'MMC'
+            or int(attr('device/manfid'), 0) != 0xd6
+            or attr('device/name') != 'HBD08G'
+            or int(attr('queue/logical_block_size')) != RAW_RECORD_SIZE
+            or capacity < 0x1d2000000 or int(attr('size')) * 512 != capacity):
+        raise RawFormatError('eMMC identity or capacity mismatch')
+
+
 class RawBootState:
-    """Sector-exact operator for the dual-copy raw boot-state region.
-
-    Image-file mode is the PC/fixture mode (plain file whose LBAs map
-    linearly).  Block-device mode defaults to READ-ONLY: any write to a
-    block device requires --allow-block-write (an anti-footgun gate, not
-    a security boundary -- the real gates are the eaidk-ota marker and
-    local authorization).  All writes are full-sector pwrite + O_SYNC
-    under an exclusive flock; bounds are checked against the device size.
-    """
-
-    def __init__(self, path: pathlib.Path, lba_a: int = RAW_DEFAULT_LBA_A,
-                 lba_b: int = RAW_DEFAULT_LBA_B, writable: bool = False):
+    """Lock the opened object, including across alternate fixture names."""
+    def __init__(self, path: pathlib.Path, writable=False, *, device=False):
         self.path = path
-        self.lba_a = lba_a
-        self.lba_b = lba_b
+        self.lba_a, self.lba_b = RAW_DEFAULT_LBA_A, RAW_DEFAULT_LBA_B
         self.writable = writable
-        self.fd = os.open(path, os.O_RDWR if writable else os.O_RDONLY)
-        # block devices report st_size 0; lseek(SEEK_END) yields their size
-        self.size = os.lseek(self.fd, 0, os.SEEK_END)
-        os.lseek(self.fd, 0, os.SEEK_SET)
-        need = (max(lba_a, lba_b) + 1) * RAW_RECORD_SIZE
-        if self.size < need:
-            os.close(self.fd)
-            raise RawFormatError(
-                f"{path} too small: {self.size} < {need} bytes "
-                f"(LBA range not covered)")
-        # the lock must live on a writable filesystem: /run for device
-        # nodes, alongside the file for image fixtures
-        if path.is_block_device() if hasattr(path, "is_block_device") else False:
-            lock_dir = pathlib.Path("/run/eaidk-bootstate")
-            lock_dir.mkdir(parents=True, exist_ok=True)
-            lock = lock_dir / (path.name + ".rawlock")
-        else:
-            lock = path.with_name(path.name + ".rawlock")
-        self.lock_fd = os.open(lock, os.O_WRONLY | os.O_CREAT, 0o600)
-        fcntl.flock(self.lock_fd, fcntl.LOCK_EX)
+        flags = os.O_RDWR | os.O_SYNC if writable else os.O_RDONLY
+        self.fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+        self.lock_fd = None
+        try:
+            info = os.fstat(self.fd)
+            block = stat.S_ISBLK(info.st_mode)
+            if not stat.S_ISREG(info.st_mode) and not (block and device):
+                raise RawFormatError('expected regular fixture or explicit block device')
+            fcntl.flock(self.fd, fcntl.LOCK_EX if writable else fcntl.LOCK_SH)
+            self.size = os.lseek(self.fd, 0, os.SEEK_END)
+            if self.size < (self.lba_b + 1) * RAW_RECORD_SIZE:
+                raise RawFormatError('image too small for RAW records')
+            if block:
+                check_emmc(path, info, self.size)
+                # Serialize with pre-consolidation installations as well.
+                locks = pathlib.Path('/run/eaidk-bootstate')
+                locks.mkdir(mode=0o700, exist_ok=True)
+                self.lock_fd = os.open(locks / 'mmcblk2.rawlock',
+                                       os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                fcntl.flock(self.lock_fd, fcntl.LOCK_EX)
+                if writable:
+                    marker = pathlib.Path('/boot/eaidk-ota/BACKEND')
+                    if (marker.is_symlink() or marker.parent.is_symlink()
+                            or not marker.is_file() or marker.read_bytes() not in
+                            (b'RawBootstateBackend 1', b'RawBootstateBackend 1\n')):
+                        raise RawFormatError('invalid RAW backend marker')
+        except BaseException:
+            self.close()
+            raise
 
     def close(self):
-        fcntl.flock(self.lock_fd, fcntl.LOCK_UN)
-        os.close(self.lock_fd)
+        if self.lock_fd is not None:
+            os.close(self.lock_fd)
         os.close(self.fd)
 
     def _sector(self, lba: int) -> bytes:
-        return os.pread(self.fd, RAW_RECORD_SIZE, lba * RAW_RECORD_SIZE)
+        data = os.pread(self.fd, RAW_RECORD_SIZE, lba * RAW_RECORD_SIZE)
+        if len(data) != RAW_RECORD_SIZE:
+            raise RawFormatError('short sector read')
+        return data
 
     @staticmethod
     def parse_diag(record: bytes) -> dict:
@@ -228,40 +220,57 @@ class RawBootState:
             out["conflict"] = True
         return out
 
-    def _write_copy(self, lba: int, record: bytes) -> None:
+    def _store(self, state, upgrade, label=b''):
         if not self.writable:
-            raise RawFormatError("read-only mode; writes refused")
-        os.pwrite(self.fd, record, lba * RAW_RECORD_SIZE)
+            raise RawFormatError('read-only mode; writes refused')
+        target = 1 - state['selected']
+        lba = (self.lba_a, self.lba_b)[target]
+        record = raw_encode(state['sequence'] + 1, 0, upgrade, 0, label)
+        if os.pwrite(self.fd, record, lba * RAW_RECORD_SIZE) != RAW_RECORD_SIZE:
+            raise RawFormatError('short sector write')
         os.fsync(self.fd)
+        if self._sector(lba) != record:
+            raise RawFormatError('sector readback mismatch')
+        result = self.read_state()
+        if result['selected'] != target or result['sequence'] != state['sequence'] + 1:
+            raise RawFormatError('unexpected selection after write')
+        return result
 
-    def arm(self, label: bytes = b"") -> dict:
+    def _preflight(self):
+        if not self.writable:
+            raise RawFormatError('read-only mode; writes refused')
         state = self.read_state()
-        if state.get("fail_closed"):
-            seq = 0
-        else:
-            seq = state["sequence"]
-        if seq == RAW_SEQ_MAX:
-            raise RawFormatError("sequence exhausted")
-        self._write_copy(self.lba_a, raw_encode(seq + 1, 0, ARMED, 0, label))
-        return self.read_state()
+        if state['fail_closed']:
+            raise RawFormatError('no authoritative record; no writes')
+        if state['sequence'] == RAW_SEQ_MAX:
+            raise RawFormatError('sequence exhausted')
+        if any(not r['usable'] or r['upgrade_available'] not in (0, 1)
+               or (not r['upgrade_available'] and r['bootcount']) for r in state['records']):
+            raise RawFormatError('degraded or invalid pair; no writes')
+        a, b = state['records']
+        if abs(a['sequence'] - b['sequence']) >= 0x80000000:
+            raise RawFormatError('ambiguous sequence span; no writes')
+        return state
+
+    def arm(self, label: bytes = b'') -> dict:
+        state = self._preflight()
+        if state['upgrade_available']:
+            raise RawFormatError('already armed')
+        # Reserve room for arm, trial store, rollback store and both clears.
+        if state['sequence'] > RAW_SEQ_MAX - 5:
+            raise RawFormatError('sequence budget exhausted')
+        return self._store(state, ARMED, label)
 
     def clear(self) -> dict:
-        state = self.read_state()
-        if state.get("fail_closed"):
-            seq = 0
-        else:
-            seq = state["sequence"]
-        if seq == RAW_SEQ_MAX:
-            raise RawFormatError("sequence exhausted")
-        # clear always targets the copy NOT selected (driver store rule),
-        # falling back to A when nothing is selected
-        target = self.lba_a
-        if state["selected"] == 0:
-            target = self.lba_b
-        elif state["selected"] == 1:
-            target = self.lba_a
-        self._write_copy(target, raw_encode(seq + 1, 0, COMMITTED))
-        return self.read_state()
+        state = self._preflight()
+        # A successful clear must leave no selectable stale trial. Never
+        # overwrite the selected copy until its replacement is durable.
+        if state['upgrade_available'] and state['sequence'] > RAW_SEQ_MAX - 2:
+            raise RawFormatError('clear sequence budget exhausted')
+        result = self._store(state, COMMITTED)
+        if state['upgrade_available']:
+            result = self._store(result, COMMITTED)
+        return result
 
 
 def raw_simulate_boot(state: dict, bootlimit: int) -> dict:
@@ -275,221 +284,73 @@ def raw_simulate_boot(state: dict, bootlimit: int) -> dict:
         bootcount = state["bootcount"]
         upgrade = state["upgrade_available"]
         seq = state["sequence"]
-    stored = bootcount
     file_after = dict(bootcount=bootcount, upgrade_available=upgrade,
                       sequence=seq)
-    if upgrade == ARMED:
-        stored = (bootcount + 1) & 0xFF
-        file_after = dict(bootcount=stored, upgrade_available=upgrade,
-                          sequence=(seq + 1) if seq != RAW_SEQ_MAX else seq)
-    if bootlimit > 0 and stored > bootlimit:
-        route = "altbootcmd(stable)"
-    elif upgrade == ARMED and stored >= 1:
-        route = "bootcmd(candidate)"
+    attempted = (bootcount if upgrade else 0) + 1
+    persisted = bool(upgrade) and seq != RAW_SEQ_MAX
+    if persisted:
+        file_after.update(bootcount=attempted & 0xff, sequence=seq + 1)
+    if bootlimit > 0 and attempted > bootlimit:
+        route = 'altbootcmd(stable)'
+    elif persisted:
+        route = 'bootcmd(candidate)'
     else:
-        route = "bootcmd(stable)"
-    return {"route": route, "env": {"bootcount": stored,
-                                    "upgrade_available": upgrade},
-            "file_after": file_after}
+        route = 'bootcmd(stable)'
+    return {'route': route, 'env': {'bootcount': attempted,
+            'upgrade_available': upgrade, 'bootcount_stored': int(persisted)},
+            'file_after': file_after}
 
 
-class FormatError(Exception):
-    pass
-
-
-def encode(bootcount: int, upgrade_available: int) -> bytes:
-    for name, value in (("bootcount", bootcount),
-                        ("upgrade_available", upgrade_available)):
-        if not 0 <= value <= 0xFF:
-            raise FormatError(f"{name} out of u8 range: {value}")
-    return bytes((MAGIC, VERSION, bootcount, upgrade_available))
-
-
-def parse_record(raw: bytes) -> dict:
-    """Parse file bytes into a state dict.  Mirrors U-Boot bootcount_load().
-
-    U-Boot (with the P3.6 fail-closed patch) treats every abnormal file as
-    "not armed": bootcount 0, upgrade_available 0, and it will NOT write the
-    file back.  parse_record reports the same interpretation.
-    """
-    if len(raw) != RECORD_LEN:
-        return {"state": "invalid", "reason": f"length {len(raw)} != {RECORD_LEN}",
-                "bootcount": 0, "upgrade_available": 0, "fail_closed": True}
-    if raw[0] != MAGIC:
-        return {"state": "invalid", "reason": f"magic 0x{raw[0]:02x} != 0x{MAGIC:02x}",
-                "bootcount": 0, "upgrade_available": 0, "fail_closed": True}
-    if raw[1] != VERSION:
-        return {"state": "invalid", "reason": f"version {raw[1]} != {VERSION}",
-                "bootcount": 0, "upgrade_available": 0, "fail_closed": True}
-    return {"state": "valid",
-            "bootcount": raw[2],
-            "upgrade_available": raw[3],
-            "armed": raw[3] == ARMED,
-            "fail_closed": False}
-
-
-def read_state(path: pathlib.Path) -> dict:
-    try:
-        raw = path.read_bytes()
-    except FileNotFoundError:
-        return {"state": "missing", "reason": "file does not exist",
-                "bootcount": 0, "upgrade_available": 0, "fail_closed": True,
-                "writable": False}
-    state = parse_record(raw)
-    state["writable"] = True
-    return state
-
-
-def atomic_write(path: pathlib.Path, data: bytes) -> None:
-    """tmp + fsync + rename + directory fsync.  Never leaves partial files."""
-    directory = path.parent
-    directory.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-    try:
-        os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
-    dirfd = os.open(directory, os.O_RDONLY)
-    try:
-        os.fsync(dirfd)
-    finally:
-        os.close(dirfd)
-
-
-class FileLock:
-    """Advisory whole-operation lock on <file>.lock (same filesystem)."""
-
-    def __init__(self, path: pathlib.Path):
-        self.lock_path = path.with_name(path.name + ".lock")
-
-    def __enter__(self):
-        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-        self.fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT, 0o644)
-        fcntl.flock(self.fd, fcntl.LOCK_EX)
-        return self
-
-    def __exit__(self, *exc):
-        fcntl.flock(self.fd, fcntl.LOCK_UN)
-        os.close(self.fd)
-        return False
-
-
-def simulate_boot(state: dict, bootlimit: int) -> dict:
-    """Model one U-Boot boot against `state`.  Mirrors the pinned driver plus
-    the P3.6 fail-closed patch and include/bootcount.h bootcount_inc().
-
-    Returns the route U-Boot takes and the resulting file/env state.
-    """
-    loaded = read_state(state) if isinstance(state, (str, pathlib.Path)) else state
-    bootcount = loaded["bootcount"]
-    upgrade_available = loaded["upgrade_available"]
-
-    stored = bootcount
-    if upgrade_available == ARMED:
-        stored = (bootcount + 1) & 0xFF  # bootcount_store(++bootcount), u8 wrap
-    env_bootcount = stored
-    env_upgrade = upgrade_available
-
-    # bootcount_error(): compare the STORED file value against bootlimit
-    if bootlimit > 0 and stored > bootlimit:
-        route = "altbootcmd(stable)"
-    elif env_upgrade == ARMED and env_bootcount >= 1:
-        route = "bootcmd(candidate)"
-    else:
-        route = "bootcmd(stable)"
-
-    return {"route": route, "env": {"bootcount": env_bootcount,
-                                    "upgrade_available": env_upgrade},
-            "file_after": {"bootcount": stored,
-                           "upgrade_available": upgrade_available}}
+def open_raw(args) -> RawBootState:
+    write = args.command in ('arm', 'clear')
+    if args.raw_device and write and not args.allow_block_write:
+        raise RawFormatError('read-only device; explicit write permission required')
+    return RawBootState(pathlib.Path(args.raw_device or args.raw_image),
+                        writable=write, device=bool(args.raw_device))
 
 
 def cmd_inspect(args) -> int:
-    if args.backend == "raw":
-        state = open_raw(args).read_state()
-        emit_raw(args, state)
-        if args.strict and state.get("fail_closed"):
-            return 2
-        return 0
-    state = read_state(pathlib.Path(args.file))
-    emit(args, state)
-    if args.strict and state["state"] != "valid":
+    raw = open_raw(args)
+    try:
+        state = raw.read_state()
+    finally:
+        raw.close()
+    emit_raw(args, state)
+    if args.strict and (state['fail_closed'] or not all(r['usable'] for r in state['records'])):
         return 2
     return 0
 
 
-def open_raw(args) -> RawBootState:
-    if args.raw_device:
-        if args.raw_image:
-            raise FormatError("--raw-device and --raw-image are exclusive")
-        path = pathlib.Path(args.raw_device)
-        writable = args.allow_block_write
-    elif args.raw_image:
-        path = pathlib.Path(args.raw_image)
-        writable = True
-    else:
-        raise FormatError("raw backend needs --raw-image (fixture) or --raw-device")
-    return RawBootState(path, args.raw_lba_a, args.raw_lba_b,
-                        writable=writable)
-
-
 def cmd_write(args, upgrade_available: int) -> int:
-    if args.backend == "raw":
-        raw = open_raw(args)
-        try:
-            label = (args.label or "").encode("ascii")[:16]
-            state = raw.arm(label) if upgrade_available else raw.clear()
-        finally:
-            raw.close()
-        emit_raw(args, {"action": "arm" if upgrade_available else "clear",
-                        **state})
-        return 0
-    path = pathlib.Path(args.file)
-    with FileLock(path):
-        atomic_write(path, encode(0, upgrade_available))
-    state = read_state(path)
-    emit(args, {"action": "arm" if upgrade_available else "clear", **state})
+    raw = open_raw(args)
+    try:
+        label = (args.label or "").encode("ascii")
+        state = raw.arm(label) if upgrade_available else raw.clear()
+    finally:
+        raw.close()
+    emit_raw(args, {"action": "arm" if upgrade_available else "clear",
+                    **state})
     return 0
 
 
 def cmd_simulate(args) -> int:
-    if args.backend == "raw":
-        raw = open_raw(args)
-        try:
-            current = raw.read_state()
-        finally:
-            raw.close()
-        boots = []
-        state = current
-        for _ in range(args.boots):
-            step = raw_simulate_boot(state, args.bootlimit)
-            boots.append(step)
-            fa = step["file_after"]
-            state = {"bootcount": fa["bootcount"],
-                     "upgrade_available": fa["upgrade_available"],
-                     "sequence": fa["sequence"],
-                     "fail_closed": False, "selected": 0}
-        emit_raw(args, {"initial": current, "bootlimit": args.bootlimit,
-                        "boots": boots})
-        return 0
-    path = pathlib.Path(args.file)
-    current = read_state(path)
+    raw = open_raw(args)
+    try:
+        current = raw.read_state()
+    finally:
+        raw.close()
     boots = []
     state = current
     for _ in range(args.boots):
-        step = simulate_boot(state if state["writable"] else state, args.bootlimit)
+        step = raw_simulate_boot(state, args.bootlimit)
         boots.append(step)
-        # chain: file becomes the stored record for the next boot
-        state = {"state": "valid",
-                 "bootcount": step["file_after"]["bootcount"],
-                 "upgrade_available": step["file_after"]["upgrade_available"],
-                 "armed": step["file_after"]["upgrade_available"] == ARMED,
-                 "fail_closed": False,
-                 "writable": state["writable"] or True}
-    emit(args, {"initial": current, "bootlimit": args.bootlimit, "boots": boots})
+        fa = step["file_after"]
+        state = {"bootcount": fa["bootcount"],
+                 "upgrade_available": fa["upgrade_available"],
+                 "sequence": fa["sequence"],
+                 "fail_closed": current["fail_closed"]}
+    emit_raw(args, {"initial": current, "bootlimit": args.bootlimit,
+                    "boots": boots})
     return 0
 
 
@@ -497,7 +358,7 @@ def emit_raw(args, payload) -> None:
     if getattr(args, "json", False):
         print(json.dumps(payload, indent=2, sort_keys=True))
         return
-    if "route" in payload:
+    if "boots" in payload:
         print(f"bootlimit: {payload['bootlimit']}")
         for i, step in enumerate(payload["boots"], 1):
             fa = step["file_after"]
@@ -530,57 +391,18 @@ def emit_raw(args, payload) -> None:
         print("conflict:         equal sequence with different payload -> both rejected")
 
 
-def emit(args, payload) -> None:
-    if getattr(args, "json", False):
-        print(json.dumps(payload, indent=2, sort_keys=True))
-    else:
-        if "route" in payload:
-            print(f"bootlimit: {payload['bootlimit']}")
-            for i, step in enumerate(payload["boots"], 1):
-                env = step["env"]
-                fa = step["file_after"]
-                print(f"boot {i}: file(bootcount={fa['bootcount']}, "
-                      f"upgrade_available={fa['upgrade_available']}) -> "
-                      f"{step['route']}")
-            initial = payload["initial"]
-            print(f"initial file: {initial['state']} "
-                  f"(bootcount={initial['bootcount']}, "
-                  f"upgrade_available={initial['upgrade_available']})")
-            return
-        if "action" in payload:
-            print(f"action:           {payload['action']}")
-        print(f"file:             {args.file}")
-        print(f"state:            {payload['state']}")
-        print(f"bootcount:        {payload['bootcount']}")
-        print(f"upgrade_available:{payload['upgrade_available']}")
-        if "reason" in payload:
-            print(f"reason:           {payload['reason']}")
-        if payload.get("fail_closed"):
-            print("u-boot behavior:  fail closed -> stable boot, file not written")
-
-
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="eaidk-bootstate",
-        description="operator for the fail-safe boot state (ext4 file or "
-                    "raw dual-copy sectors)")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(prog='eaidk-bootstate', allow_abbrev=False,
+                                     description='EAIDK-310 RAW_REDUNDANT v1')
+    sub = parser.add_subparsers(dest='command', required=True)
 
-    def add_backend_opts(p, with_file=True):
-        p.add_argument("--backend", choices=("ext4", "raw"), default="ext4")
-        if with_file:
-            p.add_argument("file", nargs="?", help="bootstate file (ext4 backend)")
-        p.add_argument("--raw-image", help="fixture image file (raw backend)")
-        p.add_argument("--raw-device", help="block device (raw backend; "
-                                            "read-only unless --allow-block-write)")
-        p.add_argument("--raw-lba-a", type=lambda x: int(x, 0),
-                       default=RAW_DEFAULT_LBA_A)
-        p.add_argument("--raw-lba-b", type=lambda x: int(x, 0),
-                       default=RAW_DEFAULT_LBA_B)
-        p.add_argument("--allow-block-write", action="store_true",
-                       help="permit writing a raw BLOCK device (image files "
-                            "are always writable in raw mode)")
-        p.add_argument("--label", help="candidate label for raw arm (<=16 bytes)")
+    def add_backend_opts(p):
+        p.allow_abbrev = False
+        p.add_argument('--backend', choices=('raw',), required=True)
+        paths = p.add_mutually_exclusive_group(required=True)
+        paths.add_argument('--raw-image', help='regular fixture image')
+        paths.add_argument('--raw-device', help='identified eMMC or test file')
+        p.add_argument('--json', action='store_true', default=argparse.SUPPRESS)
 
     p = sub.add_parser("inspect", help="report current on-disk state")
     add_backend_opts(p)
@@ -590,11 +412,14 @@ def main() -> int:
 
     p = sub.add_parser("arm", help="write bootcount=0 upgrade_available=1")
     add_backend_opts(p)
+    p.add_argument('--allow-block-write', action='store_true')
+    p.add_argument('--label', help='candidate label for raw arm (<=16 bytes)')
     p.set_defaults(func=lambda a: cmd_write(a, ARMED))
 
     p = sub.add_parser("clear", help="write bootcount=0 upgrade_available=0")
     add_backend_opts(p)
-    p.set_defaults(func=lambda a: cmd_write(a, COMMITTED))
+    p.add_argument('--allow-block-write', action='store_true')
+    p.set_defaults(func=lambda a: cmd_write(a, COMMITTED), label=None)
 
     p = sub.add_parser("simulate", help="model consecutive U-Boot boots")
     add_backend_opts(p)
@@ -602,18 +427,11 @@ def main() -> int:
     p.add_argument("--boots", type=int, default=1)
     p.set_defaults(func=cmd_simulate)
 
-    for p in (parser, ):
-        p.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
-    args, extra = parser.parse_known_args()
-    if extra:
-        # allow --json after the subcommand (argparse quirk)
-        if extra == ["--json"]:
-            args.json = True
-        else:
-            parser.error(f"unrecognized arguments: {' '.join(extra)}")
+    parser.add_argument('--json', action='store_true', help=argparse.SUPPRESS)
+    args = parser.parse_args()
     try:
         return args.func(args)
-    except FormatError as exc:
+    except (RawFormatError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

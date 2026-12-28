@@ -1,5 +1,10 @@
 # Fail-safe boot design (P3.6 candidate A) — EAIDK-310
 
+> **RETIRED — historical experiment only.** The following status, patch
+> numbering and activation steps refer to the original file backend.
+> Do not install it, change the marker or run these commands. For historical
+> reproduction use tag `v2026.12.28`. See the [current RAW-only OTA guide](../../../ota/README.md).
+
 Status: **DESIGN BUILD READY** — built, sandbox-proven, NOT flashed.
 Active board backend remains `NoBackend`; `REMOTE_OTA_ELIGIBLE=NO` until the
 candidate is flashed on-site and validated by fault injection (TEST A/B).

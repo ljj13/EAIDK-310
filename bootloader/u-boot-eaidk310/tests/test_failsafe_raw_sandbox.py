@@ -1,45 +1,36 @@
-"""P3.6-B raw dual-copy bootstate: U-Boot sandbox integration tests.
+"""Run real U-Boot autoboot against a private 16 MiB host image on Linux/WSL.
 
-Runs the REAL pinned U-Boot (v2024.07-rc1@38ea74d6 + patches 0001+0002+0003)
-as a sandbox binary against a plain 16 MiB image through the `host` block
-device (the raw driver speaks the generic blk API, so the same code path is
-exercised that talks to eMMC on hardware).  Record sectors are the audited
-board LBAs (0x6400 / 0x7800).
-
-Fail-closed matrix proven here (driver level, no filesystem involved):
-  empty image / both records random / equal-seq conflict / seq exhausted
-      -> bootcmd(stable), sectors NEVER written
-  armed A            -> candidate, increment stored into B (seq+1)
-  exceeded           -> altbootcmd(stable), counter keeps rising in A
-  committed          -> stable, nothing written
-  corrupt A + valid B armed -> candidate via B
+Set EAIDK310_UBOOT_SRC to the pinned local Git checkout.  Rebuild once per
+suite; a configured build or runtime failure is an error, never a skip.
+Only the interface and boot destinations are simulated, not the RAW driver.
 """
-import base64
+import json
 import os
-import pathlib
+from pathlib import Path
+import struct
 import subprocess
+import sys
+import tempfile
 import unittest
+import zlib
 
-HERE = pathlib.Path(__file__).resolve().parent
-PROJECT_DIR = HERE.parent
-P = (PROJECT_DIR / "patches").as_posix().replace("D:/", "/mnt/d/")
-BOOTSTATE_TOOL = (HERE.parents[2] / "ota" / "eaidk-bootstate").as_posix().replace("D:/", "/mnt/d/")
-WSL_SRC = "~/src/u-boot-v2024.07-rc1"
-WSL_SANDBOX = "~/eaidk310-uboot/p36-sandbox-raw"
-WSL_WORK = "/tmp/p36-raw-sandbox-tests"
-IMAGE_BYTES = 16 * 1024 * 1024
-LBA_A, LBA_B = 0x6400, 0x7800
-
-FRAGMENT = """\
+PROJECT = Path(__file__).resolve().parents[1]
+SOURCE = os.environ.get('EAIDK310_UBOOT_SRC')
+A, B, DIAG = 0x6400, 0x7800, 0x6C00
+EMPTY = bytes(512)
+FRAGMENT = '''
 CONFIG_BOOTCOUNT_LIMIT=y
 CONFIG_BOOTCOUNT_EAIDK310_RAW=y
 CONFIG_SYS_BOOTCOUNT_RAW_INTERFACE="host"
 CONFIG_SYS_BOOTCOUNT_RAW_DEVID="0"
 CONFIG_SYS_BOOTCOUNT_RAW_LBA_A=0x6400
 CONFIG_SYS_BOOTCOUNT_RAW_LBA_B=0x7800
+CONFIG_SYS_BOOTCOUNT_RAW_LBA_DIAG=0x6C00
+CONFIG_SYS_BOOTCOUNT_RAW_DIAG=y
 CONFIG_BOOTCOUNT_BOOTLIMIT=1
 CONFIG_CMD_SYSBOOT=y
 CONFIG_CMD_HOST=y
+CONFIG_CMD_EXT4=y
 CONFIG_SYS_BOOTCOUNT_TRIAL_WDT_TIMEOUT_MS=30000
 CONFIG_WATCHDOG=y
 CONFIG_WATCHDOG_AUTOSTART=n
@@ -49,205 +40,227 @@ CONFIG_CMD_WDT=y
 CONFIG_USE_BOOTCOMMAND=y
 CONFIG_BOOTCOMMAND="if test ${upgrade_available} -eq 1 -a ${bootcount_stored} -eq 1; then echo BF_CANDIDATE; else echo BF_STABLE; fi"
 CONFIG_USE_PREBOOT=y
-CONFIG_PREBOOT="host bind 0 /tmp/p36-raw-sandbox-tests/boot.img; setenv altbootcmd echo BF_ALTBOOTCMD"
-# -2: unconditional autoboot (no stdin keypress consumption, no abort),
-# bootcount_inc still runs inside bootdelay_process
+CONFIG_PREBOOT="host bind 0 boot.img; setenv altbootcmd echo BF_ALTBOOTCMD"
 CONFIG_BOOTDELAY=-2
 # CONFIG_SANDBOX_SDL is not set
 # CONFIG_TOOLS_MKEFICAPSULE is not set
-"""
+'''
 
 
-@unittest.skipUnless(os.name == "nt", "Windows WSL integration tests")
-class RawSandboxTestBase(unittest.TestCase):
+def record(seq, count=0, armed=0, version=1):
+    buf = bytearray(512)
+    struct.pack_into('<8sBBBBI', buf, 0, b'EA310BS1', version, count, armed, 0, seq)
+    struct.pack_into('<I', buf, 508, zlib.crc32(buf[:508]))
+    return bytes(buf)
+
+
+def corrupt(data):
+    return data[:-1] + bytes([data[-1] ^ 1])
+
+
+@unittest.skipUnless(sys.platform == 'linux' and SOURCE,
+                     'set EAIDK310_UBOOT_SRC in Linux or WSL')
+class RawSandboxStateMatrixTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        probe = cls.wsl(f"test -x {WSL_SANDBOX}/u-boot && echo READY || echo BUILD")
-        if "BUILD" in probe.stdout:
-            print("building U-Boot raw sandbox (one-time, a few minutes)...")
-            build = cls.wsl_script(cls.build_script(), timeout=1800)
-            if build.returncode != 0 or "SANDBOX-READY" not in build.stdout:
-                raise unittest.SkipTest(
-                    f"raw sandbox build failed: {build.stdout[-500:]} {build.stderr[-500:]}")
+        root = tempfile.TemporaryDirectory(prefix='eaidk310-raw-test-')
+        cls.addClassCleanup(root.cleanup)
+        cls.root = Path(root.name)
+        tree = cls.root / 'src'
+        build = cls.root / 'build'
+        cls.binary = build / 'u-boot'
+        pin = json.loads((PROJECT / 'source-lock.json').read_text())['commit']
+
+        def run(*cmd):
+            result = subprocess.run(cmd, cwd=cls.root, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, timeout=1800)
+            if result.returncode:
+                raise RuntimeError(f'{cmd}: {result.stdout[-4000:]}')
+
+        run('git', 'clone', '--no-hardlinks', '--no-checkout', '--',
+            str(Path(SOURCE).expanduser().resolve()), str(tree))
+        run('git', '-C', tree, 'checkout', '--detach', pin)
+        for name in ('0001-arm-dts-add-eaidk310-variants.patch',
+                     '0002-failsafe-stable-env.patch',
+                     '0003-failsafe-raw-bootstate.patch', '0004-trial-watchdog.patch'):
+            run('git', '-C', tree, 'apply', PROJECT / 'patches' / name)
+        make = ('make', '-C', tree, f'O={build}')
+        run(*make, 'sandbox_defconfig')
+        with (build / '.config').open('a') as f:
+            f.write(FRAGMENT)
+        run(*make, 'olddefconfig')
+        run(*make, '-j8', 'KCFLAGS=-fno-stack-protector', 'u-boot', 'dtbs')
+        cls.dtb = build / 'arch/sandbox/dts/test.dtb'  # includes sandbox,wdt
+        config = (build / '.config').read_text().splitlines()
+        for item in ('CONFIG_BOOTCOUNT_EAIDK310_RAW=y', 'CONFIG_CMD_SYSBOOT=y',
+                     'CONFIG_WDT_SANDBOX=y', 'CONFIG_SYS_BOOTCOUNT_RAW_INTERFACE="host"'):
+            if item not in config:
+                raise AssertionError(f'missing {item}')
 
     def setUp(self):
-        r = self.wsl(f"rm -rf {WSL_WORK} && mkdir -p {WSL_WORK}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.image = f"{WSL_WORK}/boot.img"
+        work = tempfile.TemporaryDirectory(dir=self.root)
+        self.addCleanup(work.cleanup)
+        self.image = Path(work.name) / 'boot.img'
 
-    @staticmethod
-    def wsl(command: str, timeout: int = 900) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            ["wsl", "-d", "Ubuntu-24.04", "-u", "Fog", "--", "bash", "-c", command],
-            text=True, capture_output=True, timeout=timeout)
+    def seed(self, a=EMPTY, b=EMPTY):
+        with self.image.open('wb') as f:
+            f.truncate(16 << 20)
+            for lba, payload in ((A, a), (B, b)):
+                f.seek(512 * lba)
+                f.write(payload)
 
-    @classmethod
-    def wsl_script(cls, script: str, timeout: int = 900) -> subprocess.CompletedProcess:
-        encoded = base64.b64encode(script.encode()).decode()
-        return cls.wsl(f"echo {encoded} | base64 -d | bash", timeout)
+    def sector(self, lba):
+        with self.image.open('rb') as f:
+            f.seek(512 * lba)
+            return f.read(512)
 
-    @staticmethod
-    def build_script() -> str:
-        return f"""
-set -euo pipefail
-git -C {WSL_SRC} worktree add --detach ~/src/uboot-wt-sandbox-raw 38ea74d6d5c05224acdb03f799897c1bdd56f8cc >/dev/null 2>&1 || true
-git -C ~/src/uboot-wt-sandbox-raw reset -q --hard 38ea74d6d5c05224acdb03f799897c1bdd56f8cc
-git -C ~/src/uboot-wt-sandbox-raw clean -qfd
-git -C ~/src/uboot-wt-sandbox-raw apply {P}/0001-arm-dts-add-eaidk310-variants.patch
-git -C ~/src/uboot-wt-sandbox-raw apply {P}/0002-failsafe-bootcount-fs.patch
-git -C ~/src/uboot-wt-sandbox-raw apply {P}/0003-failsafe-raw-bootstate.patch
-rm -rf {WSL_SANDBOX}
-mkdir -p {WSL_SANDBOX}
-make -C ~/src/uboot-wt-sandbox-raw O={WSL_SANDBOX} sandbox_defconfig
-cat >> {WSL_SANDBOX}/.config <<'FRAG'
-{FRAGMENT}FRAG
-make -C ~/src/uboot-wt-sandbox-raw O={WSL_SANDBOX} olddefconfig
-make -C ~/src/uboot-wt-sandbox-raw O={WSL_SANDBOX} -j2 KCFLAGS=-fno-stack-protector u-boot >/dev/null
-grep -q 'CONFIG_BOOTCOUNT_EAIDK310_RAW=y' {WSL_SANDBOX}/.config
-grep -q 'CONFIG_CMD_SYSBOOT=y' {WSL_SANDBOX}/.config
-echo SANDBOX-READY
-"""
+    def boot(self, route, stored=0, probes='', pass_fds=()):
+        result = subprocess.run([self.binary, '-d', self.dtb], cwd=self.image.parent, text=True,
+                                input='\necho STORED=${bootcount_stored}\n' + probes + '\npoweroff\n',
+                                capture_output=True, timeout=60, pass_fds=pass_fds)
+        out = result.stdout
+        self.assertEqual(result.returncode, 0, out + result.stderr)
+        self.assertEqual([s.strip() for s in out.splitlines() if s.startswith('BF_')],
+                         ['BF_' + route], out)
+        self.assertIn(f'STORED={stored}', out)
+        if route == 'CANDIDATE':
+            self.assertRegex(out, r'trial watchdog via .* \(30000 ms\) rc=0')
+        else:
+            self.assertNotIn('trial watchdog via', out)
+        return out
 
-    def make_image(self, a: bytes = None, b: bytes = None):
-        script = [f"rm -f {self.image}", f"truncate -s {IMAGE_BYTES} {self.image}"]
-        for lba, data in ((LBA_A, a), (LBA_B, b)):
-            if data is None:
-                continue
-            script.append(dd_write(self.image, lba, data))
-        r = self.wsl_script("set -e\n" + "\n".join(script) + "\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def assert_pair(self, a, b):
+        self.assertEqual(self.sector(A), a)
+        self.assertEqual(self.sector(B), b)
 
-    def run_uboot(self, probes: str = "", timeout: int = 120) -> str:
-        full = probes + "\necho ENV_UPG=${upgrade_available}\n" \
-                        "echo ENV_BC=${bootcount}\n" \
-                        "echo ENV_STORED=${bootcount_stored}\npoweroff\n"
-        encoded = base64.b64encode(full.encode()).decode()
-        r = self.wsl(
-            f"echo {encoded} | base64 -d > {WSL_WORK}/cmds.txt && "
-            f"timeout {timeout} {WSL_SANDBOX}/u-boot < {WSL_WORK}/cmds.txt",
-            timeout=timeout + 60)
-        self.assertEqual(r.returncode, 0,
-                         f"rc={r.returncode}\n{r.stdout[-1500:]}\n{r.stderr[-300:]}")
-        return r.stdout
+    def test_trial_then_watchdog_reset_rolls_back(self):
+        self.seed(record(1, 0, 1))
+        self.boot('CANDIDATE', 1)
+        self.assert_pair(record(1, 0, 1), record(2, 1, 1))
+        self.boot('ALTBOOTCMD', 1)
+        self.assert_pair(record(3, 2, 1), record(2, 1, 1))
 
-    def read_sector_hex(self, lba: int) -> str:
-        r = self.wsl(
-            f"dd if={self.image} bs=512 skip={lba} count=1 status=none | "
-            f"od -An -tx1 -v | tr -d ' \\n'")
-        return r.stdout.strip()
+    def test_committed_overrides_armed_and_does_not_update_state(self):
+        a, b = record(77), record(76, 1, 1)
+        self.seed(a, b)
+        self.boot('STABLE')
+        self.assert_pair(a, b)
+        diag = self.sector(DIAG)
+        self.assertEqual(diag[:8], b'EA310BDG')
+        self.assertEqual(struct.unpack_from('<I', diag, 508)[0], zlib.crc32(diag[:508]))
 
-    def put_bootstate(self, lba: int, seq: int, bootcount: int, upgrade: int):
-        # ensure a full-size zero image exists BEFORE seeking into it:
-        # dd would otherwise silently create a sparse file that ends right
-        # after the record, and reads near LBA 0x7800 would fail
-        r = self.wsl(f"truncate -s {IMAGE_BYTES} {self.image}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        import zlib
-        buf = bytearray(512)
-        buf[0:8] = b"EA310BS1"
-        buf[8] = 1
-        buf[9] = bootcount
-        buf[10] = upgrade
-        buf[11] = 0
-        import struct
-        struct.pack_into("<I", buf, 12, seq)
-        struct.pack_into("<I", buf, 508,
-                         zlib.crc32(bytes(buf[:508])) & 0xFFFFFFFF)
-        r = self.wsl(dd_write(self.image, lba, bytes(buf)))
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def test_ext4_menu_read_survives_without_fs_bootcount(self):
+        # Separate host disk: no filesystem on the RAW image or vice versa.
+        work = self.image.parent
+        menu = work / 'files/extlinux'
+        menu.mkdir(parents=True)
+        data = b'DEFAULT stable\nLABEL stable\nLINUX /Image\n'
+        (menu / 'extlinux.conf').write_bytes(data)
+        subprocess.run(['mkfs.ext4', '-q', '-F', '-d', 'files', 'menu.img', '16M'],
+                       check=True, cwd=work, capture_output=True)
+        a, b = record(12), record(13)
+        self.seed(a, b)
+        out = self.boot('STABLE', probes='host bind 1 menu.img\n'
+                        'ext4load host 1:0 1000000 /extlinux/extlinux.conf\n'
+                        'crc32 1000000 ${filesize}')
+        self.assertIn(f'{len(data)} bytes read', out)
+        self.assertIn(f'{zlib.crc32(data):08x}', out.lower())
+        self.assert_pair(a, b)
 
+    def test_redundant_commit_survives_either_record_loss(self):
+        a, b = record(77), record(78)
+        for pair in ((a, corrupt(b)), (corrupt(a), b)):
+            with self.subTest(pair=pair[0][-1]):
+                self.seed(*pair)
+                self.boot('STABLE')
+                self.assert_pair(*pair)
 
-def dd_write(image: str, lba: int, record: bytes) -> str:
-    return (f"printf '{record.hex()}' | xxd -r -p | dd of={image} "
-            f"bs=512 seek={lba} conv=notrunc status=none")
+    def test_signed_sequence_delta_matches_firmware(self):
+        # Existing driver uses signed (B-A), not Python's max().
+        self.seed(record(1), record(0xfffffffe, 0, 1))
+        self.boot('STABLE')
+        self.assert_pair(record(1), record(0xfffffffe, 0, 1))
 
+    def test_blank(self):
+        self.seed()
+        self.boot('STABLE')
+        self.assert_pair(EMPTY, EMPTY)
 
-class RawSandboxStateMatrixTests(RawSandboxTestBase):
-    def test_empty_image_boots_stable_and_writes_nothing(self):
-        self.make_image()
-        out = self.run_uboot()
-        self.assertIn("BF_STABLE", out)
-        self.assertNotIn("BF_CANDIDATE", out)
-        self.assertIn("ENV_UPG=0", out)
-        self.assertIn("ENV_STORED=0", out)
-        self.assertEqual(self.read_sector_hex(LBA_A), "00" * 512)
-        self.assertEqual(self.read_sector_hex(LBA_B), "00" * 512)
+    def test_both_random(self):
+        a, b = bytes(range(256)) * 2, bytes(reversed(range(256))) * 2
+        self.seed(a, b)
+        self.boot('STABLE')
+        self.assert_pair(a, b)
 
-    def test_armed_boots_candidate_and_stores_into_other_copy(self):
-        self.put_bootstate(LBA_A, seq=1, bootcount=0, upgrade=1)
-        out = self.run_uboot()
-        self.assertIn("BF_CANDIDATE", out)
-        self.assertIn("ENV_UPG=1", out)
-        self.assertIn("ENV_BC=1", out)
-        self.assertIn("ENV_STORED=1", out)
-        # A untouched (never overwrite the selected copy), B carries seq 2
-        self.assertEqual(self.read_sector_hex(LBA_A)[24:32], "01000000")
-        b = self.read_sector_hex(LBA_B)
-        self.assertEqual(b[0:16], "4541333130425331")     # "EA310BS1"
-        self.assertEqual(b[18:20], "01")                  # bootcount 1
-        self.assertEqual(b[24:32], "02000000")            # seq 2 (LE)
+    def test_bad_crc_and_unsupported_version(self):
+        a, b = corrupt(record(12, 0, 1)), record(13, 0, 1, version=2)
+        self.seed(a, b)
+        self.boot('STABLE')
+        self.assert_pair(a, b)
 
-    def test_exceeded_trial_falls_back_via_altbootcmd(self):
-        self.put_bootstate(LBA_A, seq=1, bootcount=0, upgrade=1)
-        first = self.run_uboot()
-        self.assertIn("BF_CANDIDATE", first)
-        second = self.run_uboot()
-        self.assertIn("BF_ALTBOOTCMD", second)
-        self.assertNotIn("BF_CANDIDATE", second)
-        # second boot stored seq 3 / bootcount 2 into A
-        self.assertEqual(self.read_sector_hex(LBA_A)[24:32], "03000000")
+    def test_torn_arm_leaves_committed(self):
+        a = record(44)
+        b = record(45, 0, 1)[:16] + record(43)[16:]
+        self.seed(a, b)
+        self.boot('STABLE')
+        self.assert_pair(a, b)
 
-    def test_committed_boots_stable_without_writes(self):
-        self.put_bootstate(LBA_A, seq=4, bootcount=0, upgrade=0)
-        out = self.run_uboot()
-        self.assertIn("BF_STABLE", out)
-        self.assertIn("ENV_UPG=0", out)
-        self.assertEqual(self.read_sector_hex(LBA_B), "00" * 512)
+    def test_equal_sequence_conflict(self):
+        a, b = record(6, 1, 1), record(6)
+        self.seed(a, b)
+        self.assertIn('sequence conflict', self.boot('STABLE'))
+        self.assert_pair(a, b)
 
-    def test_both_records_random_fail_closed_no_writes(self):
-        self.make_image(a=bytes(range(256)) * 2,
-                        b=bytes((i * 7 + 3) % 256 for i in range(512)))
-        out = self.run_uboot()
-        self.assertIn("BF_STABLE", out)
-        self.assertIn("ENV_UPG=0", out)
-        self.assertIn("ENV_STORED=0", out)
-        a = self.read_sector_hex(LBA_A)
-        self.assertEqual(a[0:32], "000102030405060708090a0b0c0d0e0f")
+    def test_exhausted_sequence_refuses_store(self):
+        a, b = record(0xffffffff, 0, 1), record(0xfffffffe)
+        self.seed(a, b)
+        self.assertIn('sequence exhausted', self.boot('STABLE'))
+        self.assert_pair(a, b)
 
-    def test_equal_sequence_conflict_fails_closed(self):
-        import struct, zlib
-        def rec(seq, bootcount, upgrade):
-            buf = bytearray(512)
-            buf[0:8] = b"EA310BS1"
-            buf[8] = 1
-            buf[9] = bootcount
-            buf[10] = upgrade
-            struct.pack_into("<I", buf, 12, seq)
-            struct.pack_into("<I", buf, 508,
-                             zlib.crc32(bytes(buf[:508])) & 0xFFFFFFFF)
-            return bytes(buf)
-        self.make_image(a=rec(6, 1, 1), b=rec(6, 0, 0))
-        out = self.run_uboot()
-        self.assertIn("BF_STABLE", out)
-        self.assertIn("ENV_UPG=0", out)
+    def test_missing_device(self):
+        self.assertIn('device not found', self.boot('STABLE'))
 
-    def test_sequence_exhausted_stays_stable(self):
-        self.put_bootstate(LBA_A, seq=0xFFFFFFFF, bootcount=0, upgrade=1)
-        out = self.run_uboot()
-        # armed is readable, but the store must refuse -> policy stays stable
-        self.assertIn("BF_STABLE", out)
-        self.assertNotIn("BF_CANDIDATE", out)
-        self.assertIn("ENV_STORED=0", out)
+    def test_store_failure_prevents_trial_even_as_root(self):
+        # chmod alone does not deny writes to privileged CI runners. A sealed
+        # memfd allows host bind and reads, but rejects the actual blk_dwrite.
+        import fcntl
+        fd = os.memfd_create('private-raw-fixture', os.MFD_ALLOW_SEALING)
+        self.addCleanup(os.close, fd)
+        self.image.symlink_to(f'/proc/self/fd/{fd}')
+        pair = record(20, 0, 1), record(19)
+        self.seed(*pair)
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, fcntl.F_SEAL_WRITE)
+        out = self.boot('STABLE', pass_fds=(fd,))
+        self.assertIn('bootcount-raw: write error', out)
+        self.assert_pair(*pair)
 
-    def test_corrupt_a_valid_armed_b_boots_candidate(self):
-        garbage = bytes((i * 13 + 5) % 256 for i in range(512))
-        self.make_image(a=garbage)
-        self.put_bootstate(LBA_B, seq=9, bootcount=0, upgrade=1)
-        out = self.run_uboot()
-        self.assertIn("BF_CANDIDATE", out)
-        # store targeted the unusable copy A (repair semantics)
-        self.assertEqual(self.read_sector_hex(LBA_A)[24:32], "0a000000")
+    def test_truncated_device_refuses_trial_even_when_a_armed(self):
+        a = record(70, 0, 1)
+        self.seed(a)
+        os.truncate(self.image, B * 512)
+        self.assertIn('read error', self.boot('STABLE'))
+        self.assertEqual(self.sector(A), a)
+        self.assertEqual(self.image.stat().st_size, B * 512)
+
+    def test_stale_unspent_arm_can_reactivate_after_losing_commit(self):
+        # Characterize existing ABI, NOT a safety guarantee. No tombstone
+        # survives; a valid 0/1 is indistinguishable from a fresh trial.
+        b = record(76, 0, 1)
+        self.seed(record(77), b)
+        self.boot('STABLE')
+        self.assert_pair(record(77), b)
+        self.seed(corrupt(record(77)), b)
+        self.boot('CANDIDATE', 1)
+        self.assert_pair(record(77, 1, 1), b)
+        self.boot('ALTBOOTCMD', 1)
+        self.assert_pair(record(77, 1, 1), record(78, 2, 1))
+
+    def test_stale_spent_arm_exceeds_limit_after_losing_commit(self):
+        b = record(76, 1, 1)
+        self.seed(corrupt(record(77)), b)
+        self.boot('ALTBOOTCMD', 1)
+        self.assert_pair(record(77, 2, 1), b)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

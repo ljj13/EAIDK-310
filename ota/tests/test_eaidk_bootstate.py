@@ -1,207 +1,218 @@
-"""eaidk-bootstate test suite. WSL-hosted (fcntl + Linux semantics).
-
-Run driver: Windows python3 executes each test through WSL, matching the
-board's Linux execution environment (same pattern as test_eaidk_ota.py).
-
-Golden bytes are pinned to drivers/bootcount/bootcount_ext.c of pinned
-U-Boot v2024.07-rc1@38ea74d6 (P3.6 source forensics):
-    bootcount_ext_t { u8 magic=0xBD; u8 version=1; u8 bootcount; u8 upgrade_available; }
-"""
+"""Execute the installed-format operator against sparse files, never real disks."""
+import importlib.machinery
+import importlib.util
 import os
-import pathlib
+from pathlib import Path
+import struct
 import subprocess
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+import zlib
 
-HERE = pathlib.Path(__file__).resolve().parent
-TOOL = HERE.parent / "eaidk-bootstate"
-WSL_BASE = "/tmp/eaidk-bootstate-tests"
-
-GOLDEN_ARM = b"\xbd\x01\x00\x01"
-GOLDEN_CLEAR = b"\xbd\x01\x00\x00"
+TOOL = Path(__file__).resolve().parents[1] / 'eaidk-bootstate'
+A, B, DIAG = (n * 512 for n in (0x6400, 0x7800, 0x6C00))
 
 
-@unittest.skipUnless(os.name == "nt", "Windows WSL integration tests")
-class BootstateTestBase(unittest.TestCase):
-    wsl_tool = TOOL.as_posix().replace("D:/", "/mnt/d/")
-
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux flock and sector I/O')
+class BootstateFaults(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        ok = subprocess.run(
-            ["wsl", "-d", "Ubuntu-24.04", "-u", "Fog", "--", "bash", "-c",
-             "command -v python3 >/dev/null"],
-            capture_output=True, text=True)
-        if ok.returncode != 0:
-            raise unittest.SkipTest("WSL python3 unavailable")
-
-    def wsl(self, command: str, timeout: int = 60) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            ["wsl", "-d", "Ubuntu-24.04", "-u", "Fog", "--", "bash", "-c", command],
-            text=True, capture_output=True, timeout=timeout)
+        loader = importlib.machinery.SourceFileLoader('bootstate', str(TOOL))
+        global bs
+        bs = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(bs)
 
     def setUp(self):
-        self.work = f"{WSL_BASE}/{self.id().split('.')[-1]}"
-        r = self.wsl(f"rm -rf {self.work} && mkdir -p {self.work}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.statefile = f"{self.work}/bootcount.bin"
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.path = Path(work.name) / 'device'
+        with self.path.open('wb') as f:
+            f.truncate(16 << 20)
+        self.put(DIAG, b'!' * 512)
+        self.put(A, bs.raw_encode(10, 0, 0))
+        self.put(B, bs.raw_encode(9, 0, 0))
+        self.raw = bs.RawBootState(self.path, writable=True)
+        self.addCleanup(self.raw.close)
 
-    def run_tool(self, args: str, json_mode: bool = False):
-        flag = "--json " if json_mode else ""
-        return self.wsl(f"python3 {self.wsl_tool} {flag}{args}")
+    def put(self, offset, data):
+        with self.path.open('r+b') as f:
+            f.seek(offset)
+            f.write(data)
 
-    def read_file(self, path: str) -> bytes:
-        r = self.wsl(f"cat {path} | od -An -tx1 | tr -d ' \\n'")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return bytes.fromhex(r.stdout.strip())
+    def pair(self):
+        return tuple(os.pread(self.raw.fd, 512, pos) for pos in (A, B))
 
-    def write_file(self, path: str, data: bytes):
-        hexs = data.hex()
-        r = self.wsl(f"printf '{hexs}' | xxd -r -p > {path}")
-        self.assertEqual(r.returncode, 0, r.stderr)
+    def test_wire_bytes_and_rotation(self):
+        a, _ = self.pair()
+        self.raw.arm(b'candidate')
+        payload = struct.pack('<8sBBBBI16s476x', b'EA310BS1', 1, 0, 1, 0, 11, b'candidate')
+        self.assertEqual(self.pair(), (a, payload + struct.pack('<I', zlib.crc32(payload))))
+        self.raw.clear()
+        self.assertEqual(self.pair(), (bs.raw_encode(12, 0, 0), bs.raw_encode(13, 0, 0)))
+        self.assertEqual(os.pread(self.raw.fd, 512, DIAG), b'!' * 512)
 
-    def listdir(self) -> list:
-        r = self.wsl(f"ls -A {self.work} | sort | tr '\\n' ' '")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return r.stdout.split()
+    def test_double_arm(self):
+        self.raw.arm()
+        before = self.pair()
+        with self.assertRaisesRegex(bs.RawFormatError, 'already armed'):
+            self.raw.arm()
+        self.assertEqual(before, self.pair())
 
+    def test_unusable_pairs_never_initialized(self):
+        wrong = bytearray(bs.raw_encode(9, 0, 0))
+        wrong[8] = 2
+        struct.pack_into('<I', wrong, 508, zlib.crc32(wrong[:508]))
+        crc = bytes(wrong[:8]) + b'\x01' + bytes(wrong[9:])
+        for a, b in [(bytes(512), bytes(512)), (wrong, crc),
+                     (bs.raw_encode(1, 0, 1), bs.raw_encode(1, 0, 0))]:
+            self.put(A, a)
+            self.put(B, b)
+            self.assertTrue(self.raw.read_state()['fail_closed'])
+            for fn in (self.raw.arm, self.raw.clear):
+                with self.assertRaises(bs.RawFormatError):
+                    fn()
+            self.assertEqual(self.pair(), (a, b))
 
-class InspectTests(BootstateTestBase):
-    def test_inspect_missing_file_fail_closed(self):
-        r = self.run_tool(f"inspect {self.statefile}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("state:            missing", r.stdout)
-        self.assertIn("fail closed -> stable boot", r.stdout)
+    def test_one_bad_copy_readable_not_writable(self):
+        self.put(A, bytes(512))
+        self.assertEqual(self.raw.read_state()['selected'], 1)
+        for fn in (self.raw.arm, self.raw.clear):
+            with self.assertRaises(bs.RawFormatError):
+                fn()
 
-    def test_inspect_missing_strict_exits_2(self):
-        r = self.run_tool(f"inspect {self.statefile} --strict")
-        self.assertEqual(r.returncode, 2)
+    def test_signed_delta_and_ambiguous_span(self):
+        self.put(A, bs.raw_encode(0xfffffffe, 0, 0))
+        self.assertEqual(self.raw.read_state()['selected'], 1)
+        with self.assertRaisesRegex(bs.RawFormatError, 'span'):
+            self.raw.arm()
 
-    def test_inspect_corrupt_magic_fails_closed(self):
-        self.write_file(self.statefile, b"\xaa\x01\x05\x01")
-        r = self.run_tool(f"inspect {self.statefile}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("state:            invalid", r.stdout)
-        self.assertIn("magic 0xaa", r.stdout)
+    def test_exhaustion_and_no_wrap(self):
+        for seq in [0xffffffff, 0xfffffffe]:
+            self.put(A, bs.raw_encode(seq, 0, 1))
+            self.put(B, bs.raw_encode(seq - 1, 0, 0))
+            before = self.pair()
+            with self.assertRaisesRegex(bs.RawFormatError, 'exhausted'):
+                self.raw.clear()
+            self.assertEqual(before, self.pair())
+            if seq == 0xffffffff:
+                step = bs.raw_simulate_boot(self.raw.read_state(), 1)
+                self.assertEqual(step['route'], 'bootcmd(stable)')
+                self.assertEqual(step['env']['bootcount_stored'], 0)
 
-    def test_inspect_wrong_version_fails_closed(self):
-        self.write_file(self.statefile, b"\xbd\x02\x05\x01")
-        r = self.run_tool(f"inspect {self.statefile}")
-        self.assertIn("state:            invalid", r.stdout)
-        self.assertIn("version 2", r.stdout)
+    def test_no_room_for_full_trial(self):
+        self.put(A, bs.raw_encode(0xfffffffb, 0, 0))
+        self.put(B, bs.raw_encode(0xfffffffa, 0, 0))
+        with self.assertRaisesRegex(bs.RawFormatError, 'budget'):
+            self.raw.arm()
 
-    def test_inspect_short_file_fails_closed(self):
-        self.write_file(self.statefile, b"\xbd\x01")
-        r = self.run_tool(f"inspect {self.statefile}")
-        self.assertIn("state:            invalid", r.stdout)
-        self.assertIn("length 2 != 4", r.stdout)
+    def test_stale_armed_before_and_after_clear(self):
+        for count, route in [(0, 'bootcmd(candidate)'), (1, 'altbootcmd(stable)')]:
+            self.put(A, bs.raw_encode(77, 0, 0))
+            self.put(B, bs.raw_encode(76, count, 1))
+            self.put(A, b'X')
+            self.assertEqual(bs.raw_simulate_boot(self.raw.read_state(), 1)['route'], route)
+            self.put(A, bs.raw_encode(77, 0, 0))
+            self.raw.clear()
+            self.put(B, b'X')
+            self.assertEqual(bs.raw_simulate_boot(self.raw.read_state(), 1)['route'], 'bootcmd(stable)')
 
-    def test_inspect_oversized_file_fails_closed(self):
-        self.write_file(self.statefile, b"\xbd\x01\x00\x01\xff")
-        r = self.run_tool(f"inspect {self.statefile}")
-        self.assertIn("state:            invalid", r.stdout)
-        self.assertIn("length 5 != 4", r.stdout)
+    def test_interrupted_second_clear(self):
+        self.raw.arm()
+        write = os.pwrite
+        def interrupt(fd, buf, pos):
+            if pos == B:
+                raise OSError('power loss')
+            return write(fd, buf, pos)
+        with patch.object(os, 'pwrite', interrupt), self.assertRaises(OSError):
+            self.raw.clear()
+        self.assertEqual(self.raw.read_state()['upgrade_available'], 0)
+        self.assertEqual(self.pair()[1][10], 1)
+        self.raw.clear()
+        self.assertEqual([r[10] for r in self.pair()], [0, 0])
 
-    def test_inspect_valid_armed(self):
-        self.write_file(self.statefile, GOLDEN_ARM)
-        r = self.run_tool(f"inspect {self.statefile} --json")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn('"state": "valid"', r.stdout)
-        self.assertIn('"armed": true', r.stdout)
+    def test_first_clear_failure_is_not_success(self):
+        self.raw.arm()
+        before = self.pair()
+        with patch.object(os, 'pwrite', side_effect=OSError), self.assertRaises(OSError):
+            self.raw.clear()
+        self.assertEqual(before, self.pair())
 
-    def test_inspect_zeroed_file_fails_closed(self):
-        self.write_file(self.statefile, b"\x00\x00\x00\x00")
-        r = self.run_tool(f"inspect {self.statefile}")
-        self.assertIn("state:            invalid", r.stdout)
+    def test_partial_sector_power_loss(self):
+        write = os.pwrite
+        with patch.object(os, 'pwrite', lambda fd, buf, pos: write(fd, buf[:256], pos)):
+            with self.assertRaisesRegex(bs.RawFormatError, 'short sector write'):
+                self.raw.arm()
+        state = self.raw.read_state()
+        self.assertEqual(state['sequence'], 10)
+        self.assertFalse(state['records'][1]['usable'])
 
+    def test_readback_and_sync_errors(self):
+        with patch.object(os, 'pwrite', return_value=512), self.assertRaisesRegex(bs.RawFormatError, 'readback'):
+            self.raw.arm()
+        with patch.object(os, 'fsync', side_effect=OSError), self.assertRaises(OSError):
+            self.raw.arm()
 
-class WriteTests(BootstateTestBase):
-    def test_arm_writes_exact_golden_bytes(self):
-        r = self.run_tool(f"arm {self.statefile}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.read_file(self.statefile), GOLDEN_ARM)
-        self.assertIn("upgrade_available:1", r.stdout)
+    def test_read_failure_or_short_read(self):
+        before = self.pair()
+        for result in [OSError('read'), b'']:
+            with patch.object(os, 'pread', side_effect=[result]), self.assertRaises((bs.RawFormatError, OSError)):
+                self.raw.arm()
+        self.assertEqual(before, self.pair())
 
-    def test_clear_writes_exact_golden_bytes(self):
-        r = self.run_tool(f"clear {self.statefile}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.read_file(self.statefile), GOLDEN_CLEAR)
-        self.assertIn("upgrade_available:0", r.stdout)
+    def test_identity_and_capacity(self):
+        dev = Path('/dev/mmcblk2')
+        size = 0x1d2000000
+        from types import SimpleNamespace
+        info = SimpleNamespace(st_rdev=os.makedev(179, 0))
+        attrs = {'dev':'179:0', 'type':'MMC', 'manfid':'0xd6', 'name':'HBD08G',
+                 'logical_block_size':'512', 'size':str(size // 512)}
+        with patch.object(Path, 'read_text', lambda p, **kw: attrs[p.name]):
+            bs.check_emmc(dev, info, size)
+            for key in attrs:
+                with patch.dict(attrs, {key:'0'}), self.assertRaises(bs.RawFormatError):
+                    bs.check_emmc(dev, info, size)
+            with self.assertRaises(bs.RawFormatError):
+                bs.check_emmc(dev, info, size - 512)
 
-    def test_arm_creates_parent_directory(self):
-        nested = f"{self.work}/eaidk-ota/bootcount.bin"
-        r = self.run_tool(f"arm {nested}")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.read_file(nested), GOLDEN_ARM)
+    def test_reject_symlink_and_non_file_fixture(self):
+        link = self.path.with_suffix('.link')
+        link.symlink_to(self.path)
+        with self.assertRaises(OSError):
+            bs.RawBootState(link, True)
+        with self.assertRaises(bs.RawFormatError):
+            bs.RawBootState(Path('/dev/null'))
 
-    def test_atomic_write_leaves_no_tmp_files(self):
-        self.run_tool(f"arm {self.statefile}")
-        self.run_tool(f"clear {self.statefile}")
-        leftovers = [f for f in self.listdir() if "tmp" in f]
-        self.assertEqual(leftovers, [])
-        self.assertEqual(self.read_file(self.statefile), GOLDEN_CLEAR)
+    def test_exclusive_lock_across_aliases(self):
+        alias = self.path.with_suffix('.alias')
+        os.link(self.path, alias)
+        with alias.open('rb') as other, self.assertRaises(BlockingIOError):
+            bs.fcntl.flock(other, bs.fcntl.LOCK_EX | bs.fcntl.LOCK_NB)
 
-    def test_lockfile_created_alongside_state(self):
-        self.run_tool(f"arm {self.statefile}")
-        self.assertIn("bootcount.bin.lock", self.listdir())
+    def test_retired_and_implicit_options_rejected(self):
+        before = self.pair()
+        for opts in [['--backend', 'ext4'], ['--backend', 'bootcount-fs'], [],
+                     ['--backend', 'raw', 'legacy.bin'], ['--backend','raw','--raw-lba-a','0']]:
+            r = subprocess.run([sys.executable, str(TOOL), 'arm', '--raw-image', str(self.path), *opts],
+                               capture_output=True, timeout=5)
+            self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual(before, self.pair())
 
-
-class SimulateTests(BootstateTestBase):
-    def run_sim(self, filedata, boots, bootlimit=1):
-        if filedata is not None:
-            self.write_file(self.statefile, filedata)
-        r = self.run_tool(
-            f"simulate {self.statefile} --boots {boots} --bootlimit {bootlimit} --json")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        import json
-        return json.loads(r.stdout)
-
-    def test_committed_boots_stable_without_writing(self):
-        out = self.run_sim(GOLDEN_CLEAR, boots=2)
-        for step in out["boots"]:
-            self.assertEqual(step["route"], "bootcmd(stable)")
-            self.assertEqual(step["file_after"],
-                             {"bootcount": 0, "upgrade_available": 0})
-
-    def test_armed_first_boot_is_candidate_with_increment(self):
-        out = self.run_sim(GOLDEN_ARM, boots=1)
-        step = out["boots"][0]
-        self.assertEqual(step["route"], "bootcmd(candidate)")
-        self.assertEqual(step["env"], {"bootcount": 1, "upgrade_available": 1})
-        self.assertEqual(step["file_after"],
-                         {"bootcount": 1, "upgrade_available": 1})
-
-    def test_armed_trial_chain_falls_back_after_one_attempt(self):
-        # (0,1) -> candidate attempt, file becomes (1,1); next boot exceeds
-        # bootlimit=1 and U-Boot routes to altbootcmd (stable).
-        out = self.run_sim(GOLDEN_ARM, boots=2, bootlimit=1)
-        self.assertEqual(out["boots"][0]["route"], "bootcmd(candidate)")
-        self.assertEqual(out["boots"][1]["route"], "altbootcmd(stable)")
-        self.assertEqual(out["boots"][1]["file_after"],
-                         {"bootcount": 2, "upgrade_available": 1})
-
-    def test_armed_with_bootlimit_2_gets_two_attempts(self):
-        out = self.run_sim(GOLDEN_ARM, boots=3, bootlimit=2)
-        self.assertEqual(out["boots"][0]["route"], "bootcmd(candidate)")
-        self.assertEqual(out["boots"][1]["route"], "bootcmd(candidate)")
-        self.assertEqual(out["boots"][2]["route"], "altbootcmd(stable)")
-
-    def test_missing_file_boots_stable_fail_closed(self):
-        out = self.run_sim(None, boots=1)
-        self.assertEqual(out["initial"]["state"], "missing")
-        self.assertEqual(out["boots"][0]["route"], "bootcmd(stable)")
-
-    def test_corrupt_file_boots_stable_fail_closed(self):
-        out = self.run_sim(b"\xde\xad\xbe\xef", boots=1)
-        self.assertEqual(out["initial"]["state"], "invalid")
-        self.assertEqual(out["boots"][0]["route"], "bootcmd(stable)")
-
-    def test_u8_wrap_resets_to_stable(self):
-        # upstream quirk: (255 + 1) & 0xFF == 0 -- documented, not relied on
-        out = self.run_sim(b"\xbd\x01\xff\x01", boots=1)
-        step = out["boots"][0]
-        self.assertEqual(step["file_after"],
-                         {"bootcount": 0, "upgrade_available": 1})
-        self.assertEqual(step["route"], "bootcmd(stable)")
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_rescue_only_dispatches_strict_inspect(self):
+        rescue = TOOL.parents[1] / 'rescue' / 'eaidk-rescue'
+        for name, response in [('findmnt', 'echo /dev/mmcblk0p2'),
+                               ('eaidk-bootstate', 'echo "$@"')]:
+            stub = self.path.parent / name
+            stub.write_text('#!/bin/sh\n' + response + '\n')
+            stub.chmod(0o700)
+        def run(*opts):
+            return subprocess.run(['/bin/bash', str(rescue), 'bootstate', *opts],
+                                  env={'PATH': str(self.path.parent)}, capture_output=True, text=True)
+        result = run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), 'inspect --backend raw --raw-device /dev/mmcblk2 --strict --json')
+        for action in ('arm', 'clear'):
+            result = run(action, '--allow-block-write')
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, '')

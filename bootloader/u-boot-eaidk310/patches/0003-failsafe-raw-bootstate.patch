@@ -677,31 +677,3 @@ index 0000000..0000000
 +			 ea310_diag_capacity, seq + 1,
 +			 sel.selected, upgrade_available, (u8)a, 1);
 +}
-diff --git a/include/configs/rk3328_common.h b/include/configs/rk3328_common.h
-index 0000000..0000000
---- a/include/configs/rk3328_common.h
-+++ b/include/configs/rk3328_common.h
-@@ -35,12 +35,20 @@
-  * in the bootcount file; the mutable U-Boot environment is never
-  * written.
-  */
--#ifdef CONFIG_BOOTCOUNT_EXT
--#define CFG_EAIDK310_FAILSAFE_ENV_SETTINGS \
-+#if defined(CONFIG_BOOTCOUNT_EXT) || defined(CONFIG_BOOTCOUNT_EAIDK310_RAW)
-+#define CFG_EAIDK310_FAILSAFE_ALTBOOTCMD \
- 	"altbootcmd=sysboot mmc 0:1 ext2 ${scriptaddr} /extlinux/extlinux.conf; " \
--	"bootflow scan\0" \
-+	"bootflow scan\0"
-+#ifdef CONFIG_BOOTCOUNT_EXT
-+#define CFG_EAIDK310_FAILSAFE_STATE_FILE \
- 	"bootcount_file=/eaidk-ota/bootcount.bin\0"
- #else
-+#define CFG_EAIDK310_FAILSAFE_STATE_FILE
-+#endif
-+#define CFG_EAIDK310_FAILSAFE_ENV_SETTINGS \
-+	CFG_EAIDK310_FAILSAFE_ALTBOOTCMD \
-+	CFG_EAIDK310_FAILSAFE_STATE_FILE
-+#else
- #define CFG_EAIDK310_FAILSAFE_ENV_SETTINGS
- #endif
- 
