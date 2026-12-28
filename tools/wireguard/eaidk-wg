@@ -1,0 +1,165 @@
+#!/bin/bash
+# P11 WireGuard Dual-Stack Gateway management: status | recover | uninstall.
+# Installed as /usr/local/sbin/eaidk-wg. Never prints private keys.
+set -euo pipefail
+
+ROLE="$(cat /etc/eaidk-wg/role 2>/dev/null || true)"
+usage() {
+  cat <<'EOF'
+Usage: sudo eaidk-wg status|recover|uninstall --yes
+  status            read-only service, peer, transport and fail-open state
+  recover           board: restore stopped enabled services/routing when healthy;
+                    server: start enabled units and ensure dedicated firewall table
+  uninstall --yes   remove P11 configs, units and routing; preserve other software
+EOF
+}
+die() { printf 'eaidk-wg: %s\n' "$*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "run with sudo"
+[[ "$ROLE" == board || "$ROLE" == server ]] || die "no installed role in /etc/eaidk-wg/role"
+# shellcheck disable=SC1090
+[[ -r "/etc/eaidk-wg/$ROLE.env" ]] && source "/etc/eaidk-wg/$ROLE.env"
+IFACE="${WG_IFACE:-wg-eaidk}"
+TABLE_ID="${WG_TABLE_ID:-66}"
+MARK="${WG_MARK:-0x66}"
+MAX_AGE="${WG_MAX_HANDSHAKE_AGE:-180}"
+
+status() {
+  local now stamp age rx tx unit enabled state wg_state transport_state hs=never fresh=false policy=not-applicable
+  now="$(date +%s)"
+  printf 'role=%s\n' "$ROLE"
+  printf 'iface=%s\n' "$IFACE"
+  enabled="$(systemctl is-enabled "wg-quick@$IFACE.service" 2>/dev/null || true)"
+  state="$(systemctl is-active "wg-quick@$IFACE.service" 2>/dev/null || true)"
+  wg_state="$state"
+  printf 'wg_service=%s/%s\n' "$state" "$enabled"
+  enabled="$(systemctl is-enabled wg-eaidk-wstunnel.service 2>/dev/null || true)"
+  state="$(systemctl is-active wg-eaidk-wstunnel.service 2>/dev/null || true)"
+  transport_state="$state"
+  printf 'transport_service=%s/%s transport=wss-over-native-ipv6-tcp\n' "$state" "$enabled"
+  if [[ "$ROLE" == board ]]; then
+    printf 'transport_local_udp=127.0.0.1:%s\n' "${WG_LOCAL_UDP_PORT:-51819}"
+  else
+    printf 'transport_upstream_udp=127.0.0.1:%s\n' "${WG_LISTEN_PORT:-51820}"
+  fi
+  if ip link show dev "$IFACE" >/dev/null 2>&1; then
+    printf 'interface=up addresses=%s mtu=%s\n' "$(ip -o -4 addr show dev "$IFACE" | awk '{print $4}' | paste -sd, -)" "$(cat "/sys/class/net/$IFACE/mtu")"
+  else
+    printf 'interface=absent\n'
+  fi
+  if wg show "$IFACE" >/dev/null 2>&1; then
+    stamp="$(wg show "$IFACE" latest-handshakes | awk 'NR==1{print $2}')"
+    rx="$(wg show "$IFACE" transfer | awk 'NR==1{print $2}')"
+    tx="$(wg show "$IFACE" transfer | awk 'NR==1{print $3}')"
+    [[ "$stamp" =~ ^[0-9]+$ ]] || stamp=0
+    if (( stamp > 0 )); then hs="$stamp"; age=$((now-stamp)); else age=-1; fi
+    if (( stamp > 0 && age <= MAX_AGE && ${rx:-0} > 0 && ${tx:-0} > 0 )); then fresh=true; fi
+    printf 'handshake_unix=%s handshake_age_s=%s fresh=%s max_age_s=%s\n' "$hs" "$age" "$fresh" "$MAX_AGE"
+    printf 'transfer_rx_bytes=%s transfer_tx_bytes=%s\n' "${rx:-0}" "${tx:-0}"
+    printf 'wg_allowed_ips=%s\n' "$(wg show "$IFACE" allowed-ips | awk '{ $1=""; sub(/^ /,""); print }' | paste -sd';' -)"
+    printf 'wg_local_endpoint=%s\n' "$(wg show "$IFACE" endpoints | awk 'NR==1{print $2}')"
+  else
+    printf 'peer=unavailable\n'
+  fi
+  if [[ "$ROLE" == board ]]; then
+    printf 'policy_service=%s/%s timer=%s/%s\n' \
+      "$(systemctl is-active wg-eaidk-policy.service 2>/dev/null || true)" "$(systemctl is-enabled wg-eaidk-policy.service 2>/dev/null || true)" \
+      "$(systemctl is-active wg-eaidk-policy.timer 2>/dev/null || true)" "$(systemctl is-enabled wg-eaidk-policy.timer 2>/dev/null || true)"
+    local nft_present=false rule_present=false route_present=false
+    nft list table inet wg_eaidk_policy >/dev/null 2>&1 && nft_present=true
+    ip rule show | grep -Eq "from all fwmark $MARK lookup (wgexit|$TABLE_ID)" && rule_present=true
+    ip route show table "$TABLE_ID" | grep -q "^default dev $IFACE " && route_present=true
+    if [[ "$fresh" == true && "$wg_state" == active && "$transport_state" == active && "$nft_present" == true && "$rule_present" == true && "$route_present" == true ]]; then
+      policy=active
+    elif [[ ( "$fresh" == false || "$wg_state" != active || "$transport_state" != active ) && "$nft_present" == false && "$rule_present" == false && "$route_present" == false ]]; then
+      policy=original-ipv4-fallback
+    else
+      policy=transition-or-degraded
+    fi
+    printf 'ipv4_egress_policy=%s nft=%s rule=%s route=%s selected=mark_%s_table_%s\n' "$policy" "$nft_present" "$rule_present" "$route_present" "$MARK" "$TABLE_ID"
+    printf 'main_default=%s\n' "$(ip -4 route show default | paste -sd';' -)"
+  else
+    local fw=false proxy=false
+    nft list table inet wg_eaidk >/dev/null 2>&1 && fw=true
+    printf 'forwarding=%s firewall_service=%s/%s nat_table=%s\n' "$(sysctl -n net.ipv4.ip_forward)" "$(systemctl is-active wg-eaidk-firewall.service 2>/dev/null || true)" "$(systemctl is-enabled wg-eaidk-firewall.service 2>/dev/null || true)" "$fw"
+    [[ "${WG_PUBLIC_SSH_ENABLED:-1}" == 1 ]] && ss -lnt "sport = :${WG_PUBLIC_SSH_PORT:-2222}" | grep -q LISTEN && proxy=true
+    printf 'public_ssh_port=%s listening=%s target=%s only_key_auth_checked_on_board=true\n' "${WG_PUBLIC_SSH_PORT:-2222}" "$proxy" "${WG_SSH_TARGET:-10.66.0.2:22}"
+  fi
+  printf 'failed_units=%s\n' "$(systemctl --failed --no-legend --plain | wc -l)"
+  printf 'wstunnel_sha256=%s\n' "$(sha256sum /usr/local/bin/wstunnel | awk '{print $1}')"
+}
+
+recover() {
+  if [[ "$ROLE" == board ]]; then
+    /usr/local/sbin/wg-eaidk-policy.sh guard
+  else
+    local unit state
+    for unit in "wg-quick@$IFACE.service" wg-eaidk-wstunnel.service; do
+      state="$(systemctl is-active "$unit" 2>/dev/null || true)"
+      case "$state" in active|activating|reloading) ;;
+        *)
+          if systemctl is-enabled --quiet "$unit"; then
+            if [[ "$unit" == wg-quick* ]] && ip link show dev "$IFACE" >/dev/null 2>&1; then
+              # A stopped enabled service with an orphaned device: recreate it.
+              ip link delete dev "$IFACE"
+            fi
+            systemctl reset-failed "$unit" 2>/dev/null || true
+            systemctl start --no-block "$unit"
+          fi
+          ;;
+      esac
+    done
+    if nft list table inet wg_eaidk >/dev/null 2>&1; then
+      printf 'server: dedicated NAT table already present; services requested\n'
+    else
+      /usr/local/sbin/wg-eaidk-firewall.sh apply
+    fi
+  fi
+}
+
+uninstall() {
+  [[ "${1:-}" == --yes ]] || die "uninstall removes credentials and units; pass --yes"
+  if [[ "$ROLE" == board ]]; then
+    systemctl disable --now wg-eaidk-policy.timer wg-eaidk-policy.service >/dev/null 2>&1 || true
+    /usr/local/sbin/wg-eaidk-policy.sh remove
+    systemctl disable --now wg-eaidk-wstunnel.service "wg-quick@$IFACE.service" >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/wg-eaidk-policy.timer /etc/systemd/system/wg-eaidk-policy.service \
+      /etc/systemd/system/wg-eaidk-policy-oneshot.service /etc/systemd/system/wg-eaidk-wstunnel.service
+    rm -f /etc/systemd/system/wg-quick@"$IFACE".service.wants/wg-eaidk-policy-oneshot.service
+    rmdir /etc/systemd/system/wg-quick@"$IFACE".service.wants 2>/dev/null || true
+    rm -rf /usr/local/lib/eaidk-wg
+    rm -f /usr/local/sbin/wg-eaidk-policy.sh
+  else
+    systemctl disable --now wg-eaidk-ssh-proxy.socket wg-eaidk-ssh-proxy.service >/dev/null 2>&1 || true
+    systemctl disable --now wg-eaidk-firewall.service wg-eaidk-wstunnel.service "wg-quick@$IFACE.service" >/dev/null 2>&1 || true
+    # ExecStop of wg-eaidk-firewall removes only table inet wg_eaidk.
+    nft delete table inet wg_eaidk 2>/dev/null || true
+    rm -f /etc/systemd/system/wg-eaidk-ssh-proxy.socket /etc/systemd/system/wg-eaidk-ssh-proxy.service \
+      /etc/systemd/system/wg-eaidk-firewall.service /etc/systemd/system/wg-eaidk-wstunnel.service
+    rm -f /usr/local/sbin/wg-eaidk-firewall.sh /etc/sysctl.d/99-wg-eaidk.conf
+    if [[ -r /var/lib/eaidk-wg/ip_forward_before ]]; then
+      local before; before="$(cat /var/lib/eaidk-wg/ip_forward_before)"
+      if [[ "$before" == 0 ]]; then sysctl -q -w net.ipv4.ip_forward=0; fi
+    fi
+    rm -rf /var/lib/eaidk-wg
+    # Only remove the pinned binary installed by this tool.
+    case "$(uname -m)" in
+      aarch64) pin=6f319279a5da12cf3158872e5ef408d1bfe3236e3a3cb3cd8467c95fbd8179d0 ;;
+      x86_64) pin=c2f6198fde46a064e7b1a703fbe4be3cc774bd29bbc738782eb5855492d18717 ;;
+      *) pin=none ;;
+    esac
+    if [[ "$(sha256sum /usr/local/bin/wstunnel 2>/dev/null | awk '{print $1}' || true)" == "$pin" ]]; then rm -f /usr/local/bin/wstunnel; fi
+  fi
+  rm -f /etc/wireguard/"$IFACE".conf /etc/wireguard/wg-eaidk.key
+  rm -f /etc/eaidk-wg/role /etc/eaidk-wg/board.env /etc/eaidk-wg/server.env
+  rm -f /usr/local/sbin/eaidk-wg
+  systemctl daemon-reload
+  printf 'P11 removed; main routing and unrelated software were not changed. Root-only backups remain in /var/backups/eaidk-wg.\n'
+}
+
+case "${1:-}" in
+  status) status ;;
+  recover) recover ;;
+  uninstall) uninstall "${2:-}" ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

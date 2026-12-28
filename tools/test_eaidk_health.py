@@ -293,6 +293,127 @@ class TestFmtBytes(unittest.TestCase):
         self.assertEqual(h.fmt_bytes(None), "?")
 
 
+class TestWireGuardParsers(unittest.TestCase):
+    PEER = "aGVsbG8="
+
+    def test_joins_public_peer_views_and_age(self):
+        peers = h.parse_wg_peers(
+            handshakes=f"{self.PEER}\t1000\n", now=1042,
+            transfers=f"{self.PEER}\t123\t456\n",
+            endpoints=f"{self.PEER}\t127.0.0.1:51819\n",
+            allowed=f"{self.PEER}\t0.0.0.0/0\n",
+            keepalives=f"{self.PEER}\t25\n")
+        self.assertEqual(len(peers), 1)
+        p = peers[0]
+        self.assertEqual(p["handshake_age_seconds"], 42)
+        self.assertEqual((p["rx_bytes"], p["tx_bytes"]), (123, 456))
+        self.assertEqual(p["endpoint"], "127.0.0.1:51819")
+        self.assertEqual(p["allowed_ips"], ["0.0.0.0/0"])
+        self.assertEqual(p["persistent_keepalive_seconds"], 25)
+        self.assertNotIn("private", " ".join(p))
+
+    def test_never_handshaked_is_not_fresh(self):
+        peers = h.parse_wg_peers(handshakes=f"{self.PEER}\t0\n",
+                                 transfers=f"{self.PEER}\t0\t148\n", now=9999)
+        self.assertIsNone(peers[0]["latest_handshake_unix"])
+        self.assertIsNone(peers[0]["handshake_age_seconds"])
+
+    def test_policy_rule_is_exact_mark_and_table(self):
+        own = "100: from all fwmark 0x66 lookup wgexit\n"
+        self.assertTrue(h.parse_ip_rules(own))
+        self.assertTrue(h.parse_ip_rules("100: from all fwmark 0x66 lookup 66\n"))
+        self.assertFalse(h.parse_ip_rules("5210: from all fwmark 0x80000/0xff0000 lookup main\n"))
+        self.assertFalse(h.parse_ip_rules("100: from all fwmark 0x660 lookup wgexit\n"))
+        self.assertFalse(h.parse_ip_rules("100: from all fwmark 0x66 lookup main\n"))
+
+
+class TestWireGuardCollect(unittest.TestCase):
+    PEER = "aGVsbG8="
+    NOW = 2000
+
+    def _collect(self, healthy=True, policy=True):
+        def fake(argv, timeout=20, root_ok=True):
+            if argv[0] == "systemctl":
+                return 0, "active\n" if argv[1] == "is-active" else "enabled\n"
+            if argv[0] == "ip":
+                if argv == ["ip", "-o", "-4", "addr", "show", "dev", "wg-eaidk"]:
+                    return 0, "7: wg-eaidk    inet 10.66.0.2/24 scope global wg-eaidk\n"
+                if argv[:3] == ["ip", "rule", "show"]:
+                    return 0, ("0: from all lookup local\n100: from all fwmark 0x66 lookup wgexit\n"
+                               if healthy and policy else "0: from all lookup local\n")
+                if argv[-2:] == ["table", "wgexit"]:
+                    return ((0, "default dev wg-eaidk scope link\n")
+                            if healthy and policy else (0, ""))
+                if argv == ["ip", "-4", "route", "show", "default"]:
+                    return 0, "default via 172.31.180.33 dev eth0 metric 1002\n"
+            if argv[:2] == ["wg", "show"]:
+                field = argv[-1]
+                if field == "public-key":
+                    return 0, "server-public\n"
+                if field == "listen-port":
+                    return 0, "51820\n"
+                if field == "latest-handshakes":
+                    return 0, f"{self.PEER}\t{self.NOW - 25 if healthy else 0}\n"
+                if field == "transfer":
+                    return 0, f"{self.PEER}\t1000\t2000\n"
+                if field == "endpoints":
+                    return 0, f"{self.PEER}\t127.0.0.1:51819\n"
+                if field == "allowed-ips":
+                    return 0, f"{self.PEER}\t0.0.0.0/0\n"
+                if field == "persistent-keepalive":
+                    return 0, f"{self.PEER}\t25\n"
+            if argv[:3] == ["nft", "list", "table"]:
+                return (0 if healthy and policy else 1), ""
+            return 1, ""
+        with mock.patch.object(h, "run_cmd", side_effect=fake), \
+                mock.patch.object(h, "_is_root", return_value=True):
+            return h.collect_wireguard(now=self.NOW)
+
+    def test_active_egress_with_fresh_handshake(self):
+        data = self._collect()
+        self.assertTrue(data["available"])
+        self.assertEqual(data["addresses"], ["10.66.0.2/24"])
+        self.assertEqual(data["listening_port"], 51820)
+        self.assertTrue(data["peers"][0]["fresh"])
+        self.assertEqual(data["egress"]["state"], "active")
+        self.assertTrue(data["egress"]["fwmark_rule_present"])
+        self.assertFalse(data["permission_required"])
+        self.assertNotIn("private_key", " ".join(data.keys()))
+        self.assertNotIn("private_key", " ".join(data["peers"][0].keys()))
+
+    def test_unhealthy_without_policy_is_original_fallback(self):
+        data = self._collect(healthy=False, policy=False)
+        self.assertFalse(data["peers"][0]["fresh"])
+        self.assertEqual(data["egress"]["state"], "original-ipv4-fallback")
+        self.assertFalse(data["egress"]["fwmark_rule_present"])
+        self.assertIsNone(data["egress"]["default_route"])
+        self.assertEqual(len(data["egress"]["main_default_routes"]), 1)
+
+    def test_unprivileged_egress_is_unknown_not_false_pass(self):
+        def fake(argv, timeout=20, root_ok=True):
+            if argv[:2] == ["wg", "show"]:
+                return 1, ""
+            if argv[0] == "systemctl":
+                return 0, "inactive\n" if argv[1] == "is-active" else "enabled\n"
+            return 1, ""
+        with mock.patch.object(h, "run_cmd", side_effect=fake), \
+                mock.patch.object(h, "_is_root", return_value=False):
+            data = h.collect_wireguard()
+        self.assertFalse(data["available"])
+        self.assertTrue(data["permission_required"])
+        self.assertIsNone(data["egress"]["nft_table_present"])
+        self.assertEqual(data["egress"]["state"], "degraded-or-unknown")
+
+    def test_cli_json_wireguard(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = h.main(["wireguard", "--json"])
+        self.assertEqual(rc, 0)
+        data = json.loads(buf.getvalue())
+        self.assertIn("wireguard", data)
+        self.assertIn("failed_units", data)
+
+
 class TestCli(unittest.TestCase):
     def test_json_status(self):
         buf = io.StringIO()

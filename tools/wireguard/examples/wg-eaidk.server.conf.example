@@ -1,0 +1,13 @@
+# Rendered by install-server.sh. PrivateKey is a same-host secret, never a repo value.
+[Interface]
+Address = 10.66.0.1/24
+ListenPort = 51820
+PrivateKey = REPLACED_AT_INSTALL_TIME
+MTU = 1280
+SaveConfig = false
+
+# Only the board tunnel address. Public IPv4 is accepted on the board side and
+# replies are routed back by this /32; this is not a general VPN concentrator.
+[Peer]
+PublicKey = REPLACE_WITH_BOARD_PUBLIC_KEY
+AllowedIPs = 10.66.0.2/32

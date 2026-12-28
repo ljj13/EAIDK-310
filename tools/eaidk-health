@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """eaidk-health - unified runtime health snapshot for EAIDK-310.
 
-P10 baseline instrument.  Five views over the same machine:
+P10 baseline instrument, extended in P11.  Six views over the same machine:
 
   status    identity, CPU, memory, zram, thermal, failed units, disk
   boot      boot timing, previous-boot/reboot evidence, OTA + watchdog state
   storage   eMMC health, write-amplification sources, trim, usage
   network   interfaces, routes, DNS, connectivity, Tailscale, nftables
   usb       controllers, PHY, xHCI SuperSpeed 5Gbps root hub, storage & UASP
+  wireguard kernel tunnel, transport units, handshake, egress policy/fallback
 
 Every command prints human-readable KEY: value lines by default and a
 single JSON object with --json.  Read-only by design: nothing here writes
@@ -28,9 +29,10 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # Injectable roots so unit tests can feed fixture trees.
 PROC = "/proc"
@@ -64,6 +66,10 @@ def run_cmd(argv, timeout=20, root_ok=True):
 
 def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _is_root():
+    return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 # --------------------------------------------------------------------------
@@ -644,6 +650,161 @@ def collect_nftables():
     }
 
 
+def _unit_state(unit):
+    """Read-only systemd state; no D-Bus mutation and no root requirement."""
+    rc, out = run_cmd(["systemctl", "is-active", unit])
+    active = out.strip() or ("unknown" if rc == 127 else "inactive")
+    _, enabled_out = run_cmd(["systemctl", "is-enabled", unit])
+    return {"unit": unit, "active": active,
+            "enabled": enabled_out.strip() or "unknown"}
+
+
+def parse_wg_peers(handshakes="", transfers="", endpoints="", allowed="",
+                   keepalives="", now=None):
+    """Join wg(8)'s non-secret machine-readable peer views by public key.
+
+    Called only with `wg show <iface> <field>` subcommands, never showconf.
+    That keeps private keys out of both the JSON and captured process output.
+    """
+    if now is None:
+        now = time.time()
+    peers = {}
+
+    def peer(key):
+        return peers.setdefault(key, {
+            "public_key": key, "latest_handshake_unix": None,
+            "handshake_age_seconds": None, "fresh": False,
+            "rx_bytes": None, "tx_bytes": None, "endpoint": None,
+            "allowed_ips": [], "persistent_keepalive_seconds": None,
+        })
+
+    for line in handshakes.splitlines():
+        cols = line.split()
+        if len(cols) == 2 and cols[1].isdigit():
+            p = peer(cols[0])
+            stamp = int(cols[1])
+            p["latest_handshake_unix"] = stamp or None
+            if stamp:
+                p["handshake_age_seconds"] = max(0, int(now) - stamp)
+    for line in transfers.splitlines():
+        cols = line.split()
+        if len(cols) == 3 and cols[1].isdigit() and cols[2].isdigit():
+            p = peer(cols[0])
+            p["rx_bytes"], p["tx_bytes"] = int(cols[1]), int(cols[2])
+    for line in endpoints.splitlines():
+        cols = line.split()
+        if len(cols) >= 2:
+            peer(cols[0])["endpoint"] = cols[1] if cols[1] != "(none)" else None
+    for line in allowed.splitlines():
+        cols = line.split(None, 1)
+        if len(cols) == 2:
+            peer(cols[0])["allowed_ips"] = [x for x in cols[1].split(",") if x]
+    for line in keepalives.splitlines():
+        cols = line.split()
+        if len(cols) == 2 and cols[1].isdigit():
+            peer(cols[0])["persistent_keepalive_seconds"] = int(cols[1])
+    return list(peers.values())
+
+
+def parse_ip_rules(text, mark="0x66", table="wgexit"):
+    """Match only the dedicated policy rule, not Tailscale's marked rules."""
+    pattern = r"\bfwmark\s+" + re.escape(mark) + r"\s+lookup\s+(?:" + re.escape(table) + r"|66)\b"
+    return any(re.search(pattern, line) for line in text.splitlines())
+
+
+def collect_wireguard(now=None):
+    """P11 read-only view: kernel WG, local transport, and explicit egress state.
+
+    `wg show ... <field>` masks/omits private keys. A non-root invocation
+    cannot read WireGuard netlink state and degrades with a note.
+    """
+    iface = os.environ.get("EAIDK_HEALTH_WG_IFACE", "wg-eaidk")
+    mark = os.environ.get("EAIDK_HEALTH_WG_MARK", "0x66")
+    table_id = os.environ.get("EAIDK_HEALTH_WG_TABLE", "66")
+    table_name = "wgexit"
+    max_age = 180
+    try:
+        max_age = int(os.environ.get("EAIDK_HEALTH_WG_MAX_AGE", "180"))
+    except ValueError:
+        pass
+    iface_sys = os.path.join(SYS, "class", "net", iface)
+    data = {
+        "interface": iface,
+        "kernel_interface_present": os.path.isdir(iface_sys),
+        "wg_service": _unit_state(f"wg-quick@{iface}.service"),
+        "transport_service": _unit_state("wg-eaidk-wstunnel.service"),
+        "policy_timer": _unit_state("wg-eaidk-policy.timer"),
+        "available": False, "permission_required": False, "note": None,
+        "public_key": None, "listening_port": None,
+        "mtu": None, "addresses": [], "peers": [],
+        "egress": None,
+    }
+    mtu = read_text(os.path.join(iface_sys, "mtu"))
+    if mtu and mtu.strip().isdigit():
+        data["mtu"] = int(mtu.strip())
+    rc, out = run_cmd(["ip", "-o", "-4", "addr", "show", "dev", iface])
+    if rc == 0:
+        for line in out.splitlines():
+            cols = line.split()
+            if len(cols) >= 4 and cols[2] == "inet":
+                data["addresses"].append(cols[3])
+    rc, out = run_cmd(["wg", "show", iface, "public-key"])
+    if rc == 127:
+        data["note"] = "wg command unavailable"
+    elif rc != 0 or not out.strip():
+        data["permission_required"] = not _is_root()
+        data["note"] = "peer state unavailable; run with sudo or ensure interface exists"
+    else:
+        data["available"] = True
+        data["public_key"] = out.strip()
+        rc, out = run_cmd(["wg", "show", iface, "listen-port"])
+        if rc == 0 and out.strip().isdigit():
+            data["listening_port"] = int(out.strip())
+        fields = {}
+        for name in ("latest-handshakes", "transfer", "endpoints",
+                     "allowed-ips", "persistent-keepalive"):
+            rc, out = run_cmd(["wg", "show", iface, name])
+            fields[name] = out if rc == 0 else ""
+        data["peers"] = parse_wg_peers(now=now, **{
+            "handshakes": fields["latest-handshakes"],
+            "transfers": fields["transfer"], "endpoints": fields["endpoints"],
+            "allowed": fields["allowed-ips"],
+            "keepalives": fields["persistent-keepalive"],
+        })
+        for peer in data["peers"]:
+            peer["fresh"] = bool(
+                peer["handshake_age_seconds"] is not None
+                and peer["handshake_age_seconds"] <= max_age
+                and (peer["rx_bytes"] or 0) > 0 and (peer["tx_bytes"] or 0) > 0)
+
+    rc, rules = run_cmd(["ip", "rule", "show"])
+    rule_present = rc == 0 and parse_ip_rules(rules, mark, table_name)
+    rc, route_out = run_cmd(["ip", "route", "show", "table", table_name])
+    default_route = next((ln.strip() for ln in route_out.splitlines()
+                          if ln.strip().startswith("default ")), None)
+    rc, _ = run_cmd(["nft", "list", "table", "inet", "wg_eaidk_policy"])
+    nft_present = None if not _is_root() or rc == 127 else rc == 0
+    rc, main_out = run_cmd(["ip", "-4", "route", "show", "default"])
+    healthy = any(p["fresh"] for p in data["peers"])
+    route_active = bool(default_route and f"dev {iface}" in default_route)
+    if (healthy and rule_present and route_active and nft_present is True):
+        state = "active"
+    elif (not healthy and not rule_present and default_route is None
+          and nft_present is False):
+        state = "original-ipv4-fallback"
+    else:
+        state = "degraded-or-unknown"
+    data["egress"] = {
+        "mark": mark, "table": table_name, "table_id": table_id,
+        "state": state, "nft_table_present": nft_present,
+        "fwmark_rule_present": rule_present,
+        "default_route": default_route,
+        "main_default_routes": [ln.strip() for ln in main_out.splitlines() if ln.strip()],
+        "max_handshake_age_seconds": max_age,
+    }
+    return data
+
+
 def collect_usb():
     data = {
         "xhci": {"present": False, "driver": None},
@@ -813,12 +974,21 @@ def view_usb():
     }
 
 
+def view_wireguard():
+    return {
+        "collected_at": now_iso(),
+        "wireguard": collect_wireguard(),
+        "failed_units": collect_failed_units(),
+    }
+
+
 VIEWS = {
     "status": view_status,
     "boot": view_boot,
     "storage": view_storage,
     "network": view_network,
     "usb": view_usb,
+    "wireguard": view_wireguard,
 }
 
 

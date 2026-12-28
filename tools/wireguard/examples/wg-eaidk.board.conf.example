@@ -1,0 +1,14 @@
+# Rendered by install-board.sh. PrivateKey is a same-host secret, never a repo value.
+[Interface]
+Address = 10.66.0.2/24
+PrivateKey = REPLACED_AT_INSTALL_TIME
+MTU = 1280
+Table = off
+
+# Board initiates over native IPv6 TCP/443 WSS to the cloud wstunnel service.
+# wstunnel presents a local UDP socket to the kernel WireGuard client.
+[Peer]
+PublicKey = REPLACE_WITH_SERVER_PUBLIC_KEY
+Endpoint = 127.0.0.1:51819
+AllowedIPs = 0.0.0.0/0
+PersistentKeepalive = 25
