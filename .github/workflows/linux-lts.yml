@@ -61,7 +61,7 @@ jobs:
       - name: P7 authenticate, migrate, compile, package and verify
         run: |
           set -euo pipefail
-          root=/mnt/p7-$GITHUB_RUN_ID
+          root=/var/tmp/p7-$GITHUB_RUN_ID
           sudo install -d -m 700 "$root/cache/gnupg"
           sudo gpg --homedir "$root/cache/gnupg" --batch --import tools/kernel-stable-public.asc
           sudo python3 -u -B tools/release-kernel.py "$V-eaidk310-wifi3" --work-root "$root" --jobs "$(nproc)"
@@ -78,7 +78,7 @@ jobs:
       - if: failure()
         run: |
           echo 'Candidate failed; see first failing step and P7 diagnostics.' >> "$GITHUB_STEP_SUMMARY"
-          sudo bash -c 'for f in /mnt/p7-*/work/*/logs/*.log; do test -f "$f" && tail -n 12 "$f"; done' || true
+          sudo bash -c 'for f in /var/tmp/p7-*/work/*/logs/*.log; do test -f "$f" && tail -n 12 "$f"; done' || true
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ env.V }}-wifi3-candidate
