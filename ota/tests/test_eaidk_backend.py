@@ -319,10 +319,6 @@ class MetadataCsumGateTests(unittest.TestCase):
         self.assertEqual(self.gate_result("some unrelated output"), "False")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RawBackendFixtureTests(BackendFixtureTests):
     """RawBootstateBackend routing through the shared marker; full arm and
     commit flows run against a 16 MiB image file used as --raw-device."""
@@ -335,11 +331,31 @@ class RawBackendFixtureTests(BackendFixtureTests):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.tool_args += f" --raw-device {self.raw_dev}"
 
+    def craft_state(self, state):
+        super().craft_state(state)
+        if state in ('STAGED', 'ARMED') and not getattr(self, 'initialized', False):
+            # Empty sectors fail closed. Start from two real committed records.
+            for seq in (1, 2):
+                r = self.wsl(f'test -f {self.raw_dev} && test ! -L {self.raw_dev} && '
+                             f'{self.wsl_tool} clear --backend raw --raw-device {self.raw_dev} '
+                             '--allow-block-write --json')
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assert_record(0x6400 if seq == 1 else 0x7800, seq, 0)
+            self.initialized = True
+
+    def test_blank_raw_refuses_arm_without_writes(self):
+        self.add_marker()
+        super().craft_state('STAGED')
+        self.grant_authorization()
+        r = self.run_tool('try')
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertIn('raw_state_currently_safe', r.stdout)
+        self.assertEqual(self.state_of(), 'STAGED')
+        for lba in (0x6400, 0x7800):
+            self.assertEqual(self.record_hex(lba), '00' * 512)
+
     def run_tool(self, args: str, backend: str = "raw", json_mode: bool = True):
-        flag = "--json " if json_mode else ""
-        return self.wsl(
-            f"python3 {TOOL.as_posix().replace('D:/', '/mnt/d/')} {flag}"
-            f"{args} --backend {backend} {self.tool_args}")
+        return super().run_tool(args, backend, json_mode)
 
     def add_marker(self):
         marker_line = "printf '%%s\\n' '%s' > %s" % (self.MARKER, self.boot + "/eaidk-ota/BACKEND")
@@ -350,8 +366,52 @@ class RawBackendFixtureTests(BackendFixtureTests):
         cmd = ("dd if=" + self.raw_dev + " bs=512 skip=" + str(lba) +
                " count=1 status=none | od -An -tx1 -v | tr -d ' \\n'")
         r = self.wsl(cmd)
+        self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout.strip()
-        return r.stdout.strip()
+
+    def assert_record(self, lba, sequence, armed):
+        import zlib
+        raw = bytes.fromhex(self.record_hex(lba))
+        self.assertEqual(len(raw), 512)
+        self.assertEqual(raw[:12], b'EA310BS1' + bytes([1, 0, armed, 0]))
+        self.assertEqual(int.from_bytes(raw[12:16], 'little'), sequence)
+        self.assertEqual(int.from_bytes(raw[508:], 'little'), zlib.crc32(raw[:508]))
+
+    # The four corresponding parent tests assert the FS-only bootcount.bin
+    # layout. Exercise the same transitions using redundant RAW sectors here.
+    def test_status_reports_backend_and_bootstate(self):
+        self.add_marker()
+        r = self.run_tool('status')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data['active_backend'], 'RawBootstateBackend')
+        self.assertTrue(data['backend_available'])
+        self.assertTrue(data['bootstate']['fail_closed'])
+
+    def test_arm_full_flow_writes_armed_bootstate(self):
+        self.add_marker()
+        self.craft_state('STAGED')
+        self.grant_authorization()
+        r = self.run_tool('try')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state_of(), 'ARMED')
+        self.assert_record(0x6400, 3, 1)
+
+    def assert_clear(self, state, command, expected):
+        self.test_arm_full_flow_writes_armed_bootstate()
+        self.craft_state(state)
+        self.grant_authorization()
+        r = self.run_tool(command)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.state_of(), expected)
+        self.assert_record(0x6400, 3, 1)
+        self.assert_record(0x7800, 4, 0)
+
+    def test_commit_clears_bootstate_and_commits(self):
+        self.assert_clear('HEALTHY', 'commit', 'COMMITTED')
+
+    def test_rollback_clears_bootstate(self):
+        self.assert_clear('ROLLBACK_PENDING', 'rollback', 'ROLLED_BACK')
 
     def test_auto_routes_raw_marker(self):
         self.add_marker()
@@ -372,28 +432,22 @@ class RawBackendFixtureTests(BackendFixtureTests):
         r = self.run_tool("try")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.state_of(), "ARMED")
-        a = self.record_hex(0x6400)
-        self.assertEqual(a[0:16], "4541333130425331")   # "EA310BS1"
-        self.assertEqual(a[18:20], "01")                # bootcount 0
-        self.assertEqual(a[20:22], "01")                # armed
-        self.assertEqual(a[24:32], "00000001")          # seq 1
-        self.assertEqual(self.record_hex(0x7800), "00" * 512)
+        self.assert_record(0x6400, 3, 1)
+        self.assert_record(0x7800, 2, 0)
 
     def test_raw_commit_clears_state(self):
         self.add_marker()
         self.craft_state("HEALTHY")
         self.grant_authorization()
-        self.run_tool("try")   # needs STAGED -> expect conflict exit 5
+        self.assertEqual(self.run_tool("try").returncode, 5)
         self.craft_state("STAGED")
-        self.run_tool("try")   # now arms
+        self.assertEqual(self.run_tool("try").returncode, 0)
         self.craft_state("HEALTHY")
         r = self.run_tool("commit")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.state_of(), "COMMITTED")
         # clear wrote the committed record into the OTHER copy (B)
-        b = self.record_hex(0x7800)
-        self.assertEqual(b[20:22], "00")                # committed
-        self.assertEqual(b[24:32], "00000002")          # seq 2
+        self.assert_record(0x7800, 4, 0)
 
 
 if __name__ == "__main__":

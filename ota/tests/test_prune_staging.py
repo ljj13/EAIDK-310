@@ -47,7 +47,8 @@ def opts(**kw):
 class PruneStagingTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.state_dir = pathlib.Path(self.tmp.name) / "state"
+        # Windows TEMP may use an 8.3 alias; use its canonical path like production.
+        self.state_dir = pathlib.Path(self.tmp.name).resolve() / "state"
         self.staging = self.state_dir / "staging"
         self.staging.mkdir(parents=True)
         # production atomic_write fsyncs the directory via O_DIRECTORY,
