@@ -79,10 +79,16 @@ with tempfile.TemporaryDirectory(dir='/dev/shm') as work, socket.socket(socket.A
                 ok = probe.recv(128)==nonce
             except socket.timeout:
                 ok = False
-            logs = pathlib.Path('client.log').read_text() + pathlib.Path('server.log').read_text()
-            if ok != (not error) or error.lower() not in logs.lower() or server.poll()!=None or client.poll()!=None:
-                raise RuntimeError((label,ok,logs[-1100:]))
-            print(label, error or 'UDP_ECHO', 'PASS', flush=True)
+            if server.poll() is not None or client.poll() is not None:
+                raise RuntimeError((label, 'unexpected process exit'))
+        logs = pathlib.Path('server.log').read_text()
+        if ok != (not error) or error.lower() not in logs.lower():
+            raise RuntimeError((label,ok,logs[-1100:]))
+        attempts = logs.count('Accepting connection')
+        # Each retry must reach a TLS fatal alert, not just the first one.
+        if error and (attempts < 2 or attempts != logs.count(error)):
+            raise RuntimeError((label,attempts,logs.count(error),'unaccounted retry'))
+        print(label, error or 'UDP_ECHO', 'connections', attempts, 'PASS', flush=True)
     os.chdir('/')
 '''
 
