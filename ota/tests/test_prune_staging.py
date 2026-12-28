@@ -6,6 +6,8 @@ ota/tests cover the backend paths).
 """
 
 import argparse
+import contextlib
+import io
 import importlib.util
 import json
 import os
@@ -19,7 +21,7 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 _tool_path = HERE.parent / "eaidk-ota"
 # eaidk-ota imports fcntl at module scope for its state lock; the prune path
-# never locks, so a stub keeps these tests runnable on Windows dev hosts.
+# uses a stub on Windows dev hosts. Real flock is exercised on Linux.
 try:
     import fcntl  # noqa: F401
 except ImportError:
@@ -145,6 +147,41 @@ class PruneStagingTests(unittest.TestCase):
         self.staging.rmdir()
         rc = self.run_prune(yes=True)
         self.assertEqual(rc, ota.EXIT_OK)
+
+    def test_variant_reasons_and_single_json_document(self):
+        active, old = ('6.18.55-eaidk310-' + v for v in ('wifi3', 'zramfix1'))
+        self.write_state('COMMITTED', release=active, previous_release=old,
+                         bundle_sha256='a' * 64)
+        self.make_bundle(active, sha='a' * 64)
+        self.make_bundle(old)
+        self.make_bundle('wifi2')
+        for execute in (False, True):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(self.run_prune(keep=0, yes=execute, json=True), ota.EXIT_OK)
+            result = json.loads(out.getvalue())
+            self.assertEqual(result['protection_reasons'], {
+                active: ['state.release', 'state.bundle_sha256'], old: ['state.previous_release']})
+            self.assertEqual(result['removed'], int(execute))
+            self.assertEqual([x['release'] for x in result['planned_removals']], ['wifi2'])
+
+    def test_invalid_state_and_negative_retention_fail_closed(self):
+        target = self.make_bundle('valuable')
+        for text in ('{', '[]', '{}', '{"state":"COMMITTED"}'):
+            (self.state_dir / 'state.json').write_text(text)
+            self.assertNotEqual(self.run_prune(keep=0, yes=True), ota.EXIT_OK)
+        self.write_state('IDLE')
+        self.assertNotEqual(self.run_prune(keep=-1, yes=True), ota.EXIT_OK)
+        self.assertTrue(target.exists())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX symlinks')
+    def test_symlinked_staging_cannot_delete_external_tree(self):
+        self.write_state('IDLE')
+        outside = self.state_dir / 'outside'
+        self.make_bundle('valuable')
+        self.staging.rename(outside)
+        self.staging.symlink_to(outside, target_is_directory=True)
+        self.assertNotEqual(self.run_prune(keep=0, yes=True), ota.EXIT_OK)
+        self.assertTrue((outside / 'valuable').exists())
 
 
 if __name__ == "__main__":
