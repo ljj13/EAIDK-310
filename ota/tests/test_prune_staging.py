@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -86,6 +87,22 @@ class PruneStagingTests(unittest.TestCase):
 
     def run_prune(self, **kw):
         return ota.cmd_prune_staging(opts(state_dir=str(self.state_dir), **kw))
+
+    def test_committed_graph_overrides_stale_rollback_only_after_reboot(self):
+        self.write_state('COMMITTED', release='new', previous_release='old-zram',
+                         commit_boot_id='a'*36)
+        for name in ('new', 'old-wifi', 'old-zram'):
+            self.make_bundle(name)
+        graph = dict(stable='new', running='new', installed=['new', 'old-wifi'],
+                     protected={'old-wifi':['PREVIOUS'], 'old-zram':['STATE:previous_release']})
+        with patch.object(ota, 'kernel_inventory', return_value=graph) as audit, \
+                patch.object(ota, 'boot_id', side_effect=['a'*36, 'b'*36]), \
+                patch.object(ota.os, 'uname', create=True):
+            for count in (3, 2):
+                self.assertEqual(self.run_prune(boot_dir='.', modules_dir='.', keep=0, yes=True), 0)
+                self.assertEqual(len(list(self.staging.iterdir())), count)
+            self.assertEqual(audit.call_count, 3)
+            self.assertTrue((self.staging/'old-wifi').exists())
 
     def test_refuses_outside_idle_committed(self):
         self.write_state("STAGED", release="rel-new")

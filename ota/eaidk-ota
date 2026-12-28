@@ -926,6 +926,21 @@ def _prune_staging(args, state):
         raise ValueError("invalid OTA protection fields")
     if cur_state == "COMMITTED" and not data.get("release"):
         raise ValueError("COMMITTED without release")
+    graph = None
+    if cur_state == 'COMMITTED' and data.get('commit_boot_id'):
+        def snapshot():
+            return kernel_inventory(pathlib.Path(args.boot_dir), pathlib.Path(args.modules_dir),
+                                    state, os.uname().release)
+        graph = snapshot()
+        if graph['stable'] != data['release'] or graph['running'] != graph['stable']:
+            raise ValueError('staging cleanup requires running committed DEFAULT')
+        # previous_release can be inherited from an old rollback. Only ignore
+        # that hint after reboot if the real predecessor is independently known.
+        prior = data['commit_boot_id']
+        if (isinstance(prior, str) and re.fullmatch('[0-9a-f-]{36}', prior)
+                and prior != boot_id() and data.get('previous_release') not in graph['installed']
+                and any('PREVIOUS' in roles for roles in graph['protected'].values())):
+            keys = tuple(k for k in keys if k != 'previous_release')
     candidates = []
     for rel in sorted(staging_root.iterdir()) if staging_root.exists() else []:
         if rel.is_symlink() or rel.is_mount():
@@ -933,6 +948,8 @@ def _prune_staging(args, state):
         if not rel.is_dir() or rel.name.startswith("."):
             continue
         why = [f"state.{key}" for key in keys[:-1] if rel.name == data.get(key)]
+        if graph:
+            why.extend(r for r in graph['protected'].get(rel.name, []) if not r.startswith('STATE:'))
         marker = rel / ".bundle.sha256"
         if marker.is_symlink():
             raise ValueError(f"unsafe bundle marker: {rel.name}")
@@ -983,6 +1000,10 @@ def _prune_staging(args, state):
             return fail_exit(EXIT_ERROR, f"failed to remove {rel}: {exc}")
         freed += item["bytes"]
         removed += 1
+    if graph:
+        after = snapshot()
+        if any(after[k] != graph[k] for k in graph if k != 'available_bytes'):
+            raise ValueError('boot inventory changed during staging cleanup')
     # Append-only history entry; the state machine itself is untouched.
     state.history.mkdir(parents=True, exist_ok=True)
     entry = {"at": now_iso(), "from": cur_state, "to": cur_state,
