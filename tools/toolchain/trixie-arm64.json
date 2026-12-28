@@ -1,0 +1,87 @@
+{
+  "libasan8": {
+    "Filename": "pool/main/g/gcc-14/libasan8_14.2.0-19_arm64.deb",
+    "SHA256": "5621bd583a3390b45726a8eebe23601f7fad86a25193e5349976cbf17e2bc9ad",
+    "Version": "14.2.0-19"
+  },
+  "libatomic1": {
+    "Filename": "pool/main/g/gcc-14/libatomic1_14.2.0-19_arm64.deb",
+    "SHA256": "7ccff90234484bf21ae5ecb79d25b6a84b2f4038f65dd139085b2e3a937cd8dc",
+    "Version": "14.2.0-19"
+  },
+  "libc6": {
+    "Filename": "pool/main/g/glibc/libc6_2.41-12+deb13u5_arm64.deb",
+    "SHA256": "0966fc3da1a26cc57647c68b5736f791b6e7eb498173a7993f63b6c89b4ed4f5",
+    "Version": "2.41-12+deb13u5"
+  },
+  "libc6-dev": {
+    "Filename": "pool/main/g/glibc/libc6-dev_2.41-12+deb13u5_arm64.deb",
+    "SHA256": "ff13ef61799ef4a9526a9e9568a8b91311f25f4211ea2ab1dd63028c000b0451",
+    "Version": "2.41-12+deb13u5"
+  },
+  "libgcc-14-dev": {
+    "Filename": "pool/main/g/gcc-14/libgcc-14-dev_14.2.0-19_arm64.deb",
+    "SHA256": "64b8ebc7182a69aa9525df6eab5e7eb849b947e350d821549f8a8a3e9b19e5ba",
+    "Version": "14.2.0-19"
+  },
+  "libgcc-s1": {
+    "Filename": "pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb",
+    "SHA256": "1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851",
+    "Version": "14.2.0-19"
+  },
+  "libgomp1": {
+    "Filename": "pool/main/g/gcc-14/libgomp1_14.2.0-19_arm64.deb",
+    "SHA256": "43e84cb7971d8a4d8870cab6204e998ea4f23ee1339bb0ff556dd881bac82d25",
+    "Version": "14.2.0-19"
+  },
+  "libssl-dev": {
+    "Filename": "pool/main/o/openssl/libssl-dev_3.5.9-1~deb13u1_arm64.deb",
+    "SHA256": "465ce1c3fb062bdfda604213697a4edd2f2308c117c502351b6ab479623b8e21",
+    "Version": "3.5.9-1~deb13u1"
+  },
+  "libssl3t64": {
+    "Filename": "pool/main/o/openssl/libssl3t64_3.5.9-1~deb13u1_arm64.deb",
+    "SHA256": "18edc2b123e8e81efcc14ea5502454b4505285aa9d3325c22315e9304acb25ca",
+    "Version": "3.5.9-1~deb13u1"
+  },
+  "libstdc++-14-dev": {
+    "Filename": "pool/main/g/gcc-14/libstdc++-14-dev_14.2.0-19_arm64.deb",
+    "SHA256": "8760122d044cd8eb8c69426311d6b5ce7bb8f0f76e9cda1944d153ae878138f8",
+    "Version": "14.2.0-19"
+  },
+  "libstdc++6": {
+    "Filename": "pool/main/g/gcc-14/libstdc++6_14.2.0-19_arm64.deb",
+    "SHA256": "6669b0c52a2e7c6af9adfdabce3ff6e286065cdfbc7b85280862b5f799daebee",
+    "Version": "14.2.0-19"
+  },
+  "libubsan1": {
+    "Filename": "pool/main/g/gcc-14/libubsan1_14.2.0-19_arm64.deb",
+    "SHA256": "b5539003465ea1e60f66b9e3a1019da182e826c82d480944f3656b12351c74c8",
+    "Version": "14.2.0-19"
+  },
+  "libzstd-dev": {
+    "Filename": "pool/main/libz/libzstd/libzstd-dev_1.5.7+dfsg-1_arm64.deb",
+    "SHA256": "05cf42de5c9fdf17f49f663b47bfe736f10fbc7080fcc3a86ac43d5d670de149",
+    "Version": "1.5.7+dfsg-1"
+  },
+  "libzstd1": {
+    "Filename": "pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_arm64.deb",
+    "SHA256": "924540bd59fdbfa77a0604360efdaca54411a43daf11c7e002a3c64791b67448",
+    "Version": "1.5.7+dfsg-1"
+  },
+  "linux-libc-dev": {
+    "Filename": "pool/main/l/linux/linux-libc-dev_6.12.117-1_all.deb",
+    "SHA256": "8b4848725a2705e5b1612f2135c44300716690ba762368ab87df127e9a5ed416",
+    "Version": "6.12.117-1"
+  },
+  "zlib1g": {
+    "Filename": "pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+    "SHA256": "0e41b3d7ad8ad7fcd36dd4d61ca91a70018478fc4af652e044f4be770784ddff",
+    "Version": "1:1.3.dfsg+really1.3.1-1+deb13u1"
+  },
+  "zlib1g-dev": {
+    "Filename": "pool/main/z/zlib/zlib1g-dev_1.3.dfsg+really1.3.1-1+deb13u1_arm64.deb",
+    "SHA256": "b8f6740af90accda9a571ae7f3e5b0a40a83c2e9d095f4cab56b92b8ae744757",
+    "Version": "1:1.3.dfsg+really1.3.1-1+deb13u1"
+  }
+}
