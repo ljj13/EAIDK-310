@@ -1097,30 +1097,40 @@ class Engine:
         if (self.meta['engine'] != 'wifi3-v1' or not re.fullmatch(r'6\.18\.[0-9]+', version)
                 or self.release != version + '-eaidk310-wifi3' or self.version != self.release):
             raise Fail('inconsistent wifi3 engine metadata')
-        template = self.repo / 'kernel/linux-6.18.55-eaidk310-wifi3'
+        template = self.repo / 'kernel/common/wifi3-v1'
+        baseline = self.meta.get('stable_baseline')
+        if not isinstance(baseline, list) or len(baseline) != 4:
+            raise Fail('invalid stable baseline')
+        match = re.fullmatch(r'[0-9a-f]{64}  boot/Image-(6\.18\.[0-9]+)-eaidk310-wifi3', baseline[0])
+        if not match:
+            raise Fail('invalid stable baseline Image')
+        stable = match[1]
+        paths = [f'boot/uInitrd-{stable}-eaidk310-wifi3',
+                 f'boot/dtb/rockchip/rk3328-eaidk-310-{stable}-wifi3.dtb',
+                 'boot/extlinux/extlinux.conf']
+        if any(not re.fullmatch('[0-9a-f]{64}  ' + re.escape(path), line)
+               for line, path in zip(baseline[1:], paths)):
+            raise Fail('inconsistent stable baseline paths')
         dest = self.run_dir / 'inputs'
         files = ['tools/kernel_artifacts.py', 'scripts/deploy-rescue-tf.sh',
                  'scripts/install-board-inputs.sh', 'tests/test_config_invariants.py',
                  'tests/test_dts_invariants.py', 'initramfs/modules', 'initramfs/initramfs.conf',
                  'patches/0001-arm64-dts-rockchip-register-eaidk310.patch']
-        sources = {name: template / name for name in files}
+        sources = {name: template / (name + '.in' if name.endswith(('.py', '.sh')) else name)
+                   for name in files}
         for name in ['source-lock.json', 'release-metadata.json', 'dts/rk3328-eaidk-310.dts',
                      f'config/eaidk310-{version}-wifi3.config']:
             sources[name] = self.release_dir / name
         for name, source in sources.items():
             data = source.read_bytes()
             if name.endswith(('.py', '.sh')):
-                text = data.decode().replace('6.18.55', version)
-                if name == 'scripts/deploy-rescue-tf.sh':
-                    for old, new in [('boot/Image', 'boot/Image-6.18.55-eaidk310-wifi3'),
-                                     ('boot/uInitrd', 'boot/uInitrd-6.18.55-eaidk310-wifi3'),
-                                     ('boot/dtb/rockchip/rk3328-eaidk-310.dtb',
-                                      'boot/dtb/rockchip/rk3328-eaidk-310-6.18.55-wifi3.dtb')]:
-                        text, n = re.subn(re.escape(old) + r'(?=["| ;])', new, text)
-                        if n != 3:
-                            raise Fail(f'unexpected baseline references: {old}: {n}')
-                data = text.encode()
+                if name == 'scripts/deploy-rescue-tf.sh' and data.count(b'@STABLE_VERSION@') != 9:
+                    raise Fail('unexpected baseline references')
+                data = data.replace(b'@KERNEL_VERSION@', version.encode()).replace(
+                    b'@STABLE_VERSION@', stable.encode())
             target = dest / name
+            if target.resolve() != target.absolute():
+                raise Fail(f'unsafe run input: {name}')
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists() and target.read_bytes() != data:
                 raise Fail(f'input changed since initial run: {name}; start a new run')

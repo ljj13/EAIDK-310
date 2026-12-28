@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -38,6 +39,29 @@ class RenderTests(unittest.TestCase):
         self.engine().render_inputs()
         (self.root / 'inputs/initramfs/modules').write_text('changed')
         with self.assertRaisesRegex(pipeline.Fail, 'input changed'):
+            self.engine().render_inputs()
+
+    def test_p12_pre_refactor_input_digest(self):
+        obj = self.engine()
+        obj.render_inputs()
+        digest = hashlib.sha256()
+        for path in sorted(obj.release_dir.rglob('*')):
+            if path.is_file():
+                digest.update(path.relative_to(obj.release_dir).as_posix().encode() + b'\0'
+                              + hashlib.sha256(path.read_bytes()).digest())
+        self.assertEqual(digest.hexdigest(),
+                         '9550c59c11f7a2abb721ce4ba2b46115069deef539b543d6b23b30683c871686')
+
+    def test_mixed_baseline_rejected(self):
+        obj = self.engine()
+        rows = obj.meta['stable_baseline']
+        rows[1] = rows[1].replace('6.18.55', '6.18.71')
+        with self.assertRaisesRegex(pipeline.Fail, 'baseline'):
+            obj.render_inputs()
+
+    def test_inputs_must_be_private(self):
+        (self.root / 'inputs').symlink_to(self.root)
+        with self.assertRaisesRegex(pipeline.Fail, 'unsafe'):
             self.engine().render_inputs()
 
     def test_wrong_release(self):

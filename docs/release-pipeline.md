@@ -6,6 +6,18 @@ candidate.  The engine is [`tools/release-kernel.py`](../tools/release-kernel.py
 
 ## Architecture
 
+For `6.18.71-eaidk310-wifi3` and later wifi3 patches, use the full release ID:
+`./tools/release-kernel.sh 6.18.71-eaidk310-wifi3`. Each version owns only
+its source lock, release metadata, config and DTS. `engine: wifi3-v1` selects
+`kernel/common/wifi3-v1`: shared artifact tooling, rescue helper, tests,
+registration patch and initramfs policy. P7 renders these into each run's
+private `inputs/`; candidate and baseline versions are independent. Never
+edit rendered inputs or copy a historical scripts directory to upgrade.
+Build, package and verification stages live in the P7 driver. Historical
+directories without an engine retain their original commands and snapshots.
+For incompatible policy changes create a new engine ID; the v1 golden test
+pins the exact inputs used for the hardware-tested 6.18.71 bundle.
+
 ```
 ./tools/release-kernel.sh 6.18.54          # full pipeline
   INIT -> SOURCE_VERIFIED -> MATERIALIZED -> PATCHED -> CONFIG_VERIFIED
