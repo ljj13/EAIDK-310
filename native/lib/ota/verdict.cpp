@@ -21,6 +21,20 @@ int show(const json &report,bool machine) {
     return std::cout.flush()?health_result(report):1;
 }
 }
+// Freshness is necessary but does not replace local authorization or live trial gates.
+bool fresh_health(const json &state,const Epoch &now) try {
+    auto recent=[&](const char *key,int64_t end) {
+        const auto &n=state.at(key);
+        if (!n.is_number_integer() || end<0 || (n.is_number_unsigned() && n.get<uint64_t>()>INT64_MAX)) return false;
+        auto start=n.get<int64_t>();
+        return start>=0 && start<=end && end-start<900;
+    };
+    return state.at("state")=="HEALTHY" && !now.boot.empty() && state.at("health_boot_id")==now.boot &&
+        state.at("health_trial")==state.at("arm_successors").at("trial") &&
+        state.at("arm_candidate")==state.at("candidate_identity") &&
+        recent("health_epoch",now.wall) && recent("health_boottime",now.uptime);
+} catch (const json::exception &) { return false; }
+
 int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,Args args) try {
     auto parsed=parse(args,{}, {"--expected-release","--network-retries","--network-retry-wait"});
     if (!parsed.positional.empty()) throw UsageError("unexpected health argument");
@@ -60,7 +74,8 @@ int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path 
     // An interrupted recheck must not leave an older positive verdict eligible for commit.
     if (phase=="HEALTHY") {
         if (state.at("health_boot_id")!=epoch) return 5;
-        state.erase("health_boot_id"); state.erase("health_checked_at");
+        for (auto key:{"health_boot_id","health_checked_at","health_trial","health_epoch","health_boottime"})
+            state.erase(key);
         state["state"]="ARMED";
         store.publish(state,{{"release",state.at("release")},{"note","health recheck"}});
     }
@@ -68,6 +83,8 @@ int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path 
         auto fd=trial_disk(boot,modules,append);
         if (!gate(fd.get())) return 5;
     }
+    const auto start=current_epoch();
+    if (start.boot!=epoch) return 5;
     auto report=probe();
     if (health_result(report)) return show(report,machine);
     auto staged=state;
@@ -80,6 +97,10 @@ int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path 
     state["state"]="HEALTHY";
     state["health_boot_id"]=epoch;
     state["health_checked_at"]=report.at("checked_at");
+    state["health_trial"]=state.at("arm_successors").at("trial");
+    state["health_epoch"]=start.wall;
+    state["health_boottime"]=start.uptime;
+    if (!fresh_health(state,current_epoch())) return 5;
     store.publish(state,{{"release",state.at("release")},{"health_boot_id",epoch},{"note","health PASS on candidate"}});
     return show(report,machine);
 } catch (const Conflict &e) { log_error(e.what()); return 5; }

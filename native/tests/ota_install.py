@@ -100,10 +100,18 @@ with tempfile.TemporaryDirectory() as tmp:
         verdict = json.loads(meta.read_text())
         assert verdict['state'] == 'HEALTHY' and verdict['health_boot_id'] == 'next'
         assert verdict['previous_state'] == 'ARMING'
+        sample = root/'fresh.json'
+        for patch in ({}, {'state':'ARMED'}, {'health_epoch':None}, {'health_boottime':-1},
+                      {'health_epoch':1700000000.0}, {'health_epoch':2**64-1},
+                      {'health_trial':'other'}, {'candidate_identity':{}}):
+            sample.write_text(json.dumps(verdict | patch))
+            got = subprocess.check_output([*test,'fresh',sample], text=True, timeout=10)
+            assert got == ('0000000' if patch else '1100000'), (patch, got)
         (boot/'ping').touch()
         run(*health, code=7)
         revoked = json.loads(meta.read_text())
         assert revoked['state'] == 'ARMED' and 'health_boot_id' not in revoked
+        assert not any(key.startswith('health_') for key in revoked)
         (boot/'ping').unlink()
         assert 'REMOTE_HEALTH=PASS' in run('health')
         assert json.loads(meta.read_text())['previous_state'] == 'ARMED'

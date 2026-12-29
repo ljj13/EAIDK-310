@@ -16,6 +16,17 @@ std::string fingerprint(const raw_snapshot &s) {
     sum.update(reinterpret_cast<const char *>(&s.sectors),sizeof s.sectors);
     return sum.finish();
 }
+json clear_chain(raw_snapshot disk) {
+    json chain=json::array({fingerprint(disk)});
+    for (unsigned remaining:{2u,1u}) {
+        raw_step step{};
+        if (raw_plan(&step,disk.sectors[0],disk.sectors[1],RAW_CLEAR,nullptr,0) || step.writes!=remaining)
+            throw Conflict("cannot predict redundant RAW clear");
+        std::memcpy(disk.sectors[step.target],step.bytes,RAW_SIZE);
+        chain.push_back(fingerprint(disk));
+    }
+    return chain;
+}
 json successors(raw_snapshot s) {
     if (raw_select(&s.pair,s.sectors[0],RAW_SIZE,s.sectors[1],RAW_SIZE) ||
         s.pair.errors[0] || s.pair.errors[1]) throw Conflict("invalid arm result");
@@ -26,8 +37,12 @@ json successors(raw_snapshot s) {
         raw_encode(s.sectors[index],&s.pair.records[index]);
         return fingerprint(s);
     };
+    auto cancel=clear_chain(s);
     auto trial=advance(RAW_CANDIDATE);
-    return {{"trial",trial},{"fallback",advance(RAW_ALTBOOT)}};
+    auto commit=clear_chain(s);
+    auto fallback=advance(RAW_ALTBOOT);
+    return {{"trial",trial},{"fallback",fallback},{"cancel_clear",cancel},
+            {"trial_clear",commit},{"fallback_clear",clear_chain(s)}};
 }
 }
 raw_snapshot inspect_pair(int fd) {

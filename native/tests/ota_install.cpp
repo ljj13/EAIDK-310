@@ -73,6 +73,14 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 Fd trial_disk(const Path &boot,const Path &modules,const std::string &append) {return install_disk(boot,modules,append);}
 }
 int main(int argc,char **argv) try {
+    if (argc==3 && std::string_view(argv[1])=="fresh") {
+        using namespace eaidk::update;
+        const auto state=document(argv[2]);
+        for (Epoch now:std::vector<Epoch>{{"next",1700000000,120},{"next",1700000899,1019},
+                {"next",1700000900,121},{"next",1700000001,1020},{"next",1699999999,121},
+                {"next",1700000001,119},{"other",1700000001,121}}) std::cout<<fresh_health(state,now);
+        return 0;
+    }
     if (argc==3 && std::string_view(argv[1])=="routes") {
         using namespace eaidk::update;
         for (auto &item:document(argv[2])) {

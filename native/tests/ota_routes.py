@@ -11,6 +11,16 @@ def exercise(test, root, state, uuid):
     assert state['state'] == 'ARMING'
     trial = encode(79, 0, 1) + encode(80, 1, 1)
     fallback = encode(81, 2, 1) + trial[512:]
+    def sha(pair):
+        return hashlib.sha256(pair).hexdigest()
+
+    armed = trial[:512] + encode(78, 0, 0)
+    for key, before, first, final in [
+        ('cancel', armed, armed[:512]+encode(80,0,0), encode(81,0,0)+encode(80,0,0)),
+        ('trial', trial, encode(81,0,0)+trial[512:], encode(81,0,0)+encode(82,0,0)),
+        ('fallback', fallback, fallback[:512]+encode(82,0,0), encode(83,0,0)+encode(82,0,0)),
+    ]:
+        assert state['arm_successors'][key+'_clear'] == list(map(sha, (before, first, final)))
     for key, pair in [('trial', trial), ('fallback', fallback)]:
         assert state['arm_successors'][key] == hashlib.sha256(pair).hexdigest()
     marker = state['candidate_identity']['marker']
