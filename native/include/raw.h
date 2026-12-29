@@ -8,7 +8,8 @@ extern "C" {
 enum { RAW_SIZE = 512, RAW_CRC = 508, RAW_SEQ = 12, RAW_LBA_A = 0x6400,
        RAW_LBA_B = 0x7800, RAW_LBA_DIAG = 0x6c00, RAW_BOOTLIMIT = 1 };
 enum raw_error { RAW_OK, RAW_LENGTH, RAW_MAGIC, RAW_VERSION, RAW_CHECKSUM,
-                 RAW_CONFLICT, RAW_INVALID, RAW_EXHAUSTED, RAW_ARMED };
+                 RAW_CONFLICT, RAW_INVALID, RAW_EXHAUSTED, RAW_ARMED,
+                 RAW_IO, RAW_DENIED, RAW_BUSY, RAW_READBACK, RAW_IDENTITY };
 struct raw_record {
     uint32_t sequence;
     uint8_t count, upgrade, slot, label[16];
@@ -18,7 +19,26 @@ struct raw_pair {
     enum raw_error errors[2];
     int selected;
 };
-enum raw_action { RAW_ARM = 1, RAW_CLEAR = 2 };
+enum raw_action { RAW_INSPECT = 0, RAW_ARM = 1, RAW_CLEAR = 2 };
+struct raw_snapshot {
+    uint8_t sectors[2][RAW_SIZE], diag[RAW_SIZE];
+    struct raw_pair pair;
+    enum raw_error selection;
+};
+struct raw_request {
+    const char *path;
+    enum raw_action action;
+    bool device, allow_block_write;
+    const uint8_t *label;
+    size_t length;
+};
+// The OTA caller owns candidate/local authorization. Inspect returns RAW_OK
+// on complete reads; selection and pair.errors report damaged media separately.
+enum raw_error raw_execute(const struct raw_request *request, struct raw_snapshot *out);
+enum raw_route { RAW_STABLE, RAW_CANDIDATE, RAW_ALTBOOT };
+struct raw_boot { unsigned attempted; bool stored; enum raw_route route; };
+// Model one successful firmware I/O cycle; mutate memory only.
+struct raw_boot raw_simulate(struct raw_pair *p, unsigned limit);
 struct raw_step { int target; unsigned writes; uint8_t bytes[RAW_SIZE]; };
 void raw_encode(uint8_t *out, const struct raw_record *record);
 enum raw_error raw_decode(struct raw_record *out, const uint8_t *bytes, size_t size);

@@ -69,3 +69,22 @@ enum raw_error raw_plan(struct raw_step *step, const uint8_t *a, const uint8_t *
     raw_encode(step->bytes, &next);
     return RAW_OK;
 }
+
+struct raw_boot raw_simulate(struct raw_pair *p, unsigned limit) {
+    struct raw_boot boot = {.attempted = 1, .route = RAW_STABLE};
+    if (p->selected != 0 && p->selected != 1) return boot;
+    struct raw_record current = p->records[p->selected];
+    if (!current.upgrade) return boot;
+    boot.attempted += current.count;
+    if (current.sequence != UINT32_MAX) {
+        ++current.sequence;
+        current.count = (uint8_t)boot.attempted;
+        p->selected = 1 - p->selected;
+        p->records[p->selected] = current;
+        p->errors[p->selected] = RAW_OK;
+        boot.stored = true;
+        boot.route = RAW_CANDIDATE;
+    }
+    if (limit && boot.attempted > limit) boot.route = RAW_ALTBOOT;
+    return boot;
+}
