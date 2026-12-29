@@ -28,6 +28,29 @@ class RenderTests(unittest.TestCase):
         obj.run_dir = self.root
         return obj
 
+    def test_historical_default(self):
+        self.assertEqual(self.engine().toolchain_identity(), {'profile': 'historical'})
+
+    def test_new_profile_rejects_drift(self):
+        obj = self.engine()
+        obj.profile = 'gnu16'
+        for key in ('gcc', 'gcc_target', 'binutils'):
+            live = dict(gcc='16.2.0', gcc_target='aarch64-linux-gnu',
+                        binutils='GNU ld (GNU Binutils) 2.47.20260726')
+            live[key] = 'unexpected'
+            with patch.object(obj, 'probe_tool_versions', return_value=live), \
+                    self.assertRaisesRegex(pipeline.Fail, 'toolchain drift: ' + key):
+                obj.toolchain_identity()
+
+    def test_profile_change_refused_before_invalidation(self):
+        obj = self.engine()
+        (self.root / 'state.json').write_text('{"toolchain_identity":{"profile":"gnu16"}}')
+        with patch.object(obj, '_latest_resumable_run', return_value=self.root), \
+                patch.object(obj, '_invalidate_from') as reset, \
+                self.assertRaisesRegex(pipeline.Fail, 'toolchain identity changed'):
+            obj.run_pipeline(SimpleNamespace(run_id='test', resume=True, from_stage='INIT'))
+        reset.assert_not_called()
+
     def test_stable_and_candidate(self):
         obj = self.engine()
         obj.render_inputs()

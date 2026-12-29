@@ -1,0 +1,6 @@
+{
+  "gcc": "16.2.0",
+  "gcc_target": "aarch64-linux-gnu",
+  "binutils": "GNU ld (GNU Binutils) 2.47.20260726",
+  "host_target": "x86_64-pc-linux-gnu"
+}

@@ -149,6 +149,7 @@ class Engine:
                         "kernel builds must live on a Linux filesystem (WSL ext4)"
                     )
         self.jobs = args.jobs or os.cpu_count() or 1
+        self.profile = getattr(args, 'toolchain_profile', 'historical')
         self.run_dir: Path | None = None
         self.state: dict = {}
         self.logs: dict[str, object] = {}
@@ -228,6 +229,31 @@ class Engine:
             "file": out(["file", "--version"]).splitlines()[0],
             "gpg": out(["gpg", "--version"]).splitlines()[0],
         }
+
+    def toolchain_identity(self) -> dict:
+        if self.profile == 'historical':
+            return {'profile': self.profile}
+        lock = Path(__file__).resolve().parent / 'toolchain' / 'kernel-gnu16.json'
+        expected = json.loads(lock.read_text(encoding='utf-8'))
+        live = self.probe_tool_versions()
+        for key in ('gcc', 'gcc_target', 'binutils'):
+            if live[key] != expected[key]:
+                raise Fail(f'toolchain drift: {key}={live[key]}, expected {expected[key]}')
+        paths = {}
+        for prefix, target in (('', expected['host_target']), ('aarch64-linux-gnu-', expected['gcc_target'])):
+            for tool in ('gcc', 'ld', 'as', 'ar', 'nm', 'objcopy', 'objdump', 'strip', 'readelf'):
+                exe = Path(self.tool(prefix + tool)).resolve()
+                paths[prefix + tool] = str(exe)
+                if tool in ('gcc', 'ld'):
+                    checks = [('--version', expected['binutils'])] if tool == 'ld' else [
+                        ('-dumpmachine', target), ('-dumpfullversion', expected['gcc'])]
+                    for flag, value in checks:
+                        result = subprocess.run([exe, flag], capture_output=True, text=True)
+                        if result.returncode or result.stdout.splitlines()[:1] != [value]:
+                            raise Fail(f'toolchain drift: {exe} {flag} expected {value}')
+        if len({Path(p).parent for p in paths.values()}) != 1:
+            raise Fail('mixed toolchain directories')
+        return {'profile': self.profile, 'lock': sha256_file(lock), 'paths': paths}
 
     def load_state(self) -> None:
         path = self.run_dir / "state.json"
@@ -729,7 +755,11 @@ class Engine:
         committed = self.release_dir / "analysis" / "verify-inputs.json"
         lock = json.loads((self.release_dir / "source-lock.json").read_text(encoding="utf-8"))
         live = self.probe_tool_versions()
-        if committed.is_file():
+        if self.profile == 'gnu16':
+            if self.toolchain_identity() != self.state['toolchain_identity']:
+                raise Fail('toolchain changed before packaging')
+            gcc, binutils = live['gcc'], live['binutils']
+        elif committed.is_file():
             recorded = json.loads(committed.read_text(encoding="utf-8"))["tool_versions"]
             for tool_name in ("gcc", "binutils"):
                 if recorded.get(tool_name) and live.get(tool_name) != recorded[tool_name]:
@@ -1141,12 +1171,15 @@ class Engine:
         self.release_dir = dest
 
     def run_pipeline(self, args: argparse.Namespace) -> int:
+        identity = self.toolchain_identity()
         self.run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") \
             + uuid.uuid4().hex[:8]
         self.run_dir = self.work_root / "work" / f"{self.release}-{self.run_id}"
         if args.resume:
             self.run_dir = self._latest_resumable_run()
             self.load_state()
+            if self.state.get('toolchain_identity', {'profile': 'historical'}) != identity:
+                raise Fail('resume: toolchain identity changed; start a clean run')
             if args.from_stage:
                 self._invalidate_from(args.from_stage)
             if self.state.get("status") == "COMPLETE" and not args.from_stage:
@@ -1163,7 +1196,7 @@ class Engine:
             if self.state.get("stages"):
                 raise Fail(f"run directory already holds state: {self.run_dir} "
                            "(use --resume or --clean)")
-            self.state = {"stages": {}}
+            self.state = {"stages": {}, 'toolchain_identity': identity}
         self.save_state()
 
         phase = args.stage
@@ -1275,6 +1308,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-root", help="shared cache root (default <work-root>/cache)")
     parser.add_argument("--output-dir", help="release output dir (default <work-root>/output)")
     parser.add_argument("--run-id", help="reuse/label a specific run id")
+    parser.add_argument('--toolchain-profile', choices=('historical', 'gnu16'), default='historical',
+                        help='validate the selected PATH against the historical record or GNU 16 lock')
     parser.add_argument("--jobs", type=int, help="parallel build jobs (default nproc)")
     args = parser.parse_args(argv)
     args.stage = resolve_stage(args)
@@ -1300,7 +1335,11 @@ def main(argv: list[str] | None = None) -> int:
             shutil.rmtree(cache)
             print(f"purged cache: {cache}")
         return 0
-    return engine.run_pipeline(args)
+    try:
+        return engine.run_pipeline(args)
+    except Fail as exc:
+        print(f'[release] {exc}', file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
