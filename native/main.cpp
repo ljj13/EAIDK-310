@@ -1,4 +1,4 @@
-#include "applet.hpp"
+#include "runtime.hpp"
 #include <array>
 #include <exception>
 #include <cstdio>
@@ -44,7 +44,10 @@ int main(int argc, char **argv) try {
     for (auto cmd : commands) if (cmd.run && name == cmd.name) return cmd.run(args);
     std::fputs("eaidk: unknown or disabled applet\n", stderr);
     return 127;
+} catch (const eaidk::UsageError &e) {
+    eaidk::log_error(e.what());
+    return 2;
 } catch (const std::exception &e) {
-    std::fprintf(stderr, "eaidk: %.256s\n", e.what());
+    eaidk::log_error(e.what());
     return 1;
 }
