@@ -1,4 +1,6 @@
 #include "rescue.hpp"
+#include "boot_files.hpp"
+#include <nlohmann/json.hpp>
 #include <fcntl.h>
 #include <iostream>
 #include <poll.h>
@@ -143,6 +145,35 @@ void Volumes::attach(bool readonly) const {
         syscall_ok(umount2(target.c_str(),UMOUNT_NOFOLLOW),"undo root mount");
         throw;
     }
+}
+void Volumes::audit() const {
+    auto before=inspect(*this);
+    auto child=target/"boot";
+    nlohmann::json report;
+    if (!before.root) attach(true);
+    else {
+        safe_dir(target.parent_path());
+        safe_dir(target);
+        safe_dir(child);
+        if (!before.boot) {
+            Fd probe(open(boot.c_str(),O_RDONLY|O_EXCL|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC));
+        }
+        if (!before.boot) syscall_ok(mount(boot.c_str(),child.c_str(),"ext4",
+            MS_RDONLY|MS_NODEV|MS_NOSUID|MS_NOEXEC,"noload"),"mount boot");
+    }
+    auto cleanup=[&] {
+        if (!before.root) detach();
+        else if (!before.boot) syscall_ok(umount2(child.c_str(),UMOUNT_NOFOLLOW),"unmount boot");
+    };
+    try {
+        check(inspect(*this).boot,"unverified boot mount");
+        report=storage::offline(target);
+    } catch (...) {
+        cleanup();
+        throw;
+    }
+    cleanup();
+    print_json(report);
 }
 void Volumes::detach() const {
     auto m=inspect(*this);

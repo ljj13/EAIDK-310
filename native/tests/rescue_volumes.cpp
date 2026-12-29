@@ -6,6 +6,7 @@ int main(int argc,char **argv) try {
     std::string_view op=argv[4];
     if (op=="fsck") return v.fsck();
     if (op=="detach") v.detach();
+    else if (op=="audit") v.audit();
     else if (op=="ro" || op=="rw") v.attach(op=="ro");
     else return 2;
     return 0;

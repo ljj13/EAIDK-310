@@ -28,6 +28,8 @@ cmd=("$@" "$root" "$boot" "$dest")
 check() { "${cmd[@]}" "$1" </dev/null; }
 reject() { local rc=0; check "$1" || rc=$?; [[ $rc == 100 ]]; }
 before=$(sha256sum "$work/a" "$work/b")
+reject audit
+if mountpoint -q "$dest"; then exit 1; fi
 check fsck
 check ro
 findmnt -n -M "$dest/boot" -O ro,nodev,noexec,nosuid
@@ -52,6 +54,29 @@ reject ro
 umount "$work/foreign"
 check rw
 touch "$dest/boot/evidence"
+reject audit
+mountpoint -q "$dest/boot"
+id=6.12.108-eaidk310-zramfix1
+tree=$dest/lib/modules/$id
+res=$dest/boot/rescue/$id
+mkdir -p "$tree" "$res" "$dest/boot/extlinux"
+echo example.ko: >"$tree/modules.dep"
+echo fixture >"$tree/example.ko"
+for f in Image uInitrd board.dtb; do echo "$f" >"$res/$f"; done
+printf 'DEFAULT recovery\nLABEL recovery\nLINUX /rescue/%s/Image\nINITRD /rescue/%s/uInitrd\nFDT /rescue/%s/board.dtb\nAPPEND root=fixture\n' "$id" "$id" "$id" >"$dest/boot/extlinux/extlinux.conf"
+check audit >"$work/report"
+grep -q OFFLINE "$work/report"
+mountpoint -q "$dest/boot"
+umount "$dest/boot"
+check audit >/dev/null
+mountpoint -q "$dest"
+if mountpoint -q "$dest/boot"; then exit 1; fi
+check detach
+snapshot=$(sha256sum "$work/a" "$work/b")
+check audit >/dev/null
+[[ $(sha256sum "$work/a" "$work/b") == "$snapshot" ]]
+if mountpoint -q "$dest"; then exit 1; fi
+check rw
 (cd "$dest/boot" && reject detach)
 check detach
 check ro

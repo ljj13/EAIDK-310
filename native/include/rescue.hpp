@@ -9,6 +9,7 @@ Fd emmc(bool writable);
 struct Volumes {
     Path root,boot,target;
     int fsck() const;
+    void audit() const;
     void attach(bool readonly) const;
     void detach() const;
 };

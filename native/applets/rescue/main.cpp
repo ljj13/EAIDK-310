@@ -1,4 +1,5 @@
 #include "rescue.hpp"
+#include <sys/file.h>
 #include <iostream>
 namespace eaidk {
 int bootstate(Args);
@@ -15,7 +16,7 @@ int rescue(Args args) {
     if (args.size()!=1) throw UsageError("expected one rescue command");
     auto op=args.front();
     if (op=="--help" || op=="-h") {
-        std::cout<<"Usage: eaidk-rescue gpt | bootstate | fsck | mount-root | umount-root\n"
+        std::cout<<"Usage: eaidk-rescue gpt | bootstate | fsck | mount-root | umount-root | extlinux-check\n"
                     "       eaidk-rescue uboot-restore FILE --window {idbloader|uboot} --yes\n"
                     "Only pinned P10 images; type RESTORE to confirm.\n"
                     "fsck: interactive repairs on a terminal; otherwise read-only.\n";
@@ -34,8 +35,13 @@ int rescue(Args args) {
         }
         return 0;
     }
-    if (op!="bootstate" && op!="gpt") throw UsageError("unknown rescue command");
+    if (op!="bootstate" && op!="gpt" && op!="extlinux-check") throw UsageError("unknown rescue command");
     auto disk=recovery::emmc(false);
+    if (op=="extlinux-check") {
+        if (flock(disk.get(),LOCK_EX|LOCK_NB)) throw std::runtime_error("eMMC busy");
+        recovery::partitions(disk.get()).audit();
+        return 0;
+    }
     if (op=="bootstate") {
         constexpr std::string_view inspect[]={"inspect","--backend","raw","--raw-device","/dev/mmcblk2","--strict","--json"};
         return bootstate(inspect);
