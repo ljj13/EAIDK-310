@@ -1,6 +1,7 @@
 #include "boot_files.hpp"
 #include "ota_bundle.hpp"
 #include "ota_store.hpp"
+#include "ota_auth.hpp"
 #include "raw_json.hpp"
 #include "runtime.hpp"
 #include <algorithm>
@@ -123,7 +124,7 @@ int ota(Args args) {
     while (n<args.size() && args[n].starts_with('-')) {
         auto arg=args[n++];
         if (arg=="--help" || arg=="-h") {
-            std::puts("Usage: eaidk-ota [--json] [--state-dir DIR] [--boot-dir DIR] [--backend auto|none|raw] [--raw-device PATH] status|history|audit-offline ROOT|inspect BUNDLE|verify BUNDLE [--release RELEASE]|stage BUNDLE|plan-install RELEASE");
+            std::puts("Usage: eaidk-ota [--json] [--state-dir DIR] [--boot-dir DIR] [--backend auto|none|raw] [--raw-device PATH] status|history|audit-offline ROOT|inspect BUNDLE|verify BUNDLE [--release RELEASE]|stage BUNDLE|plan-install RELEASE|authorize-local [--candidate ID --bundle-sha256 HASH --stable LABEL]");
             return 0;
         }
         if (arg!="--json" && !arg.contains('=') && n<args.size()) ++n;
@@ -136,6 +137,7 @@ int ota(Args args) {
     if (args.empty()) throw UsageError("missing OTA command");
     auto cmd=args.front();
     bool machine=opts.contains("--json");
+    if (cmd=="authorize-local") return authorize_local(opts,args.subspan(1));
     if (cmd=="inspect" || cmd=="verify") return bundle_query(args,machine);
     if (cmd=="audit-offline" && args.size()==2 && !args[1].starts_with('-')) {
         print_json(storage::offline(args[1]));
