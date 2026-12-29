@@ -77,7 +77,11 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   target_sources(ota-data PRIVATE lib/ota/candidate.cpp)
   add_executable(ota-modules-test tests/ota_modules.cpp)
   target_link_libraries(ota-modules-test PRIVATE ota-data)
-  target_link_options(ota-modules-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=renameat2)
+  target_link_options(ota-modules-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=renameat2,--wrap=linkat)
+  foreach(object RANGE 0 2)
+    add_test(NAME ota-boot-${object} COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_boot.py"
+             ${object} ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-modules-test>)
+  endforeach()
   add_test(NAME ota-modules COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_modules.py"
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-modules-test>)
   add_executable(ota-candidate-test tests/ota_candidate.cpp)

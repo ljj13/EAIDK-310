@@ -1,5 +1,6 @@
 #include "ota_bundle.hpp"
 #include "boot_files.hpp"
+#include <array>
 #include <fcntl.h>
 #include <iostream>
 #include <optional>
@@ -89,6 +90,71 @@ storage::Payload staged_payload(const Path &dir,const json &state,const std::str
         if (!directory && p!=root/".bundle.sha256") tree.files.insert(p.lexically_relative(root).string());
     }
     return storage::verify_payload(tree);
+}
+
+json install_boot(const Path &boot,const Path &root,const storage::Payload &payload,bool verify_only) {
+    check_parents(boot);
+    for (auto &dir:{boot,boot/"dtb",boot/"dtb/rockchip",boot/"extlinux"}) trusted(dir,true);
+    json installed=json::object();
+    auto files={payload.image,payload.initrd,payload.dtb};
+    auto verify=[&](const Path &file,const std::string &digest) {
+        trusted(file,false);
+        if (sha256(file,96*1024*1024)!=digest) throw Conflict("boot file digest mismatch");
+    };
+    // Check all conflicts before publishing even the first object.
+    for (auto &name:files) {
+        check(name.starts_with("boot/"),"invalid payload prefix");
+        auto dst=storage::checked(boot,name.substr(5));
+        auto digest=payload.hashes.at(name);
+        bool exists=present(dst);
+        if (exists || verify_only) verify(dst,digest);
+        installed[dst.string()]=digest+(exists?" (unchanged)":"");
+    }
+    if (verify_only) return installed;
+    for (auto &name:files) {
+        auto dst=storage::checked(boot,name.substr(5));
+        auto digest=payload.hashes.at(name);
+        auto parent=dst.parent_path();
+        check(!interrupted(),"boot publication cancelled");
+        if (!present(dst)) {
+            auto src=storage::checked(root,name);
+            trusted(src,false);
+            Fd input(open(src.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK));
+            // ext4 anonymous inode: no named partial files left on process death.
+            Fd tmp(open(parent.c_str(),O_TMPFILE|O_RDWR|O_CLOEXEC|O_NOFOLLOW,0644));
+            std::array<char,65536> buf;
+            size_t total=0;
+            for (;;) {
+                check(!interrupted(),"boot copy cancelled");
+                auto n=read(input.get(),buf.data(),buf.size());
+                if (n<0 && errno==EINTR) continue;
+                check(n>=0,"boot input failed");
+                if (!n) break;
+                total+=static_cast<size_t>(n);
+                check(total<=96*1024*1024,"oversized boot input");
+                for (ssize_t pos=0;pos<n;) {
+                    auto written=write(tmp.get(),buf.data()+pos,static_cast<size_t>(n-pos));
+                    if (written<0 && errno==EINTR) continue;
+                    check(written>0,"boot copy failed");
+                    pos+=written;
+                }
+            }
+            check(!fsync(tmp.get()) && lseek(tmp.get(),0,SEEK_SET)==0,"boot copy sync failed");
+            Sha256 hash;
+            while (total) {
+                auto n=read(tmp.get(),buf.data(),buf.size());
+                check(n>0 && static_cast<size_t>(n)<=total && !interrupted(),"boot readback failed");
+                hash.update(buf.data(),static_cast<size_t>(n));
+                total-=static_cast<size_t>(n);
+            }
+            check(hash.finish()==digest,"boot copy digest mismatch");
+            auto fdpath="/proc/self/fd/"+std::to_string(tmp.get());
+            check(!linkat(AT_FDCWD,fdpath.c_str(),AT_FDCWD,dst.c_str(),AT_SYMLINK_FOLLOW),"boot publication failed");
+        }
+        barrier(parent);
+        verify(dst,digest);
+    }
+    return installed;
 }
 
 std::string install_modules(const Path &modules,const Path &root,const storage::Payload &payload,
