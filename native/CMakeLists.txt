@@ -85,7 +85,7 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   target_sources(ota-data PRIVATE lib/ota/feeder.cpp "${CMAKE_BINARY_DIR}/feed_payload.hpp")
   add_executable(ota-feeder-test tests/ota_feeder.cpp)
   target_link_libraries(ota-feeder-test PRIVATE ota-data)
-  target_link_options(ota-feeder-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=linkat)
+  target_link_options(ota-feeder-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=linkat,--wrap=lstat)
   add_test(NAME ota-feeder COMMAND ota-feeder-test $<TARGET_FILE:eaidk-trial-feed>
            "${CMAKE_CURRENT_SOURCE_DIR}/watchdog/eaidk-ota-trial-feed.service")
   add_test(NAME ota-no-auth COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_no_auth.py"

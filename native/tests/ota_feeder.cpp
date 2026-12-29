@@ -1,9 +1,12 @@
 #include "ota_feeder.hpp"
 #include <iostream>
 #include <sys/wait.h>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 static int at,step,fault;
+static std::string fake_device;
 static bool inject() {
     if (!at || ++step!=at) return false;
     if (!fault) _exit(86);
@@ -11,6 +14,14 @@ static bool inject() {
     return true;
 }
 extern "C" {
+int __real_lstat(const char *,struct stat *);
+int __wrap_lstat(const char *path,struct stat *st) {
+    if (fake_device.empty() || fake_device!=path) return __real_lstat(path,st);
+    *st={};
+    st->st_mode=S_IFCHR|0600;
+    st->st_rdev=makedev(247,0);
+    return 0;
+}
 ssize_t __real_write(int,const void *,size_t);
 int __real_fsync(int);
 int __real_linkat(int,const char *,int,const char *,int);
@@ -42,7 +53,7 @@ int main(int argc,char **argv) {
         if (failure==action) return false;
         if (action=="enable") return enabled=true;
         if (action=="is-enabled") return enabled;
-        check(action=="show" || action=="daemon-reload");
+        check(action=="show" || action=="daemon-reload" || action=="idle");
         return true;
     };
     auto reset=[&]{fs::remove(bin);fs::remove(unit);enabled=false;};
@@ -65,6 +76,36 @@ int main(int argc,char **argv) {
         check(deploy_feeder(root,ctl)==1);
         failure.clear(); check(!deploy_feeder(root,ctl));
     }
+    const std::string idle="MainPID=0\nResult=success\nActiveState=inactive\nSubState=dead\n";
+    check(idle_feeder(idle));
+    for (auto bad:{idle+"MainPID=0\n", idle.substr(10), "X"+idle, idle+"ActiveState=active\n"})
+        check(!idle_feeder(bad));
+    auto sys=root/"sys/class/watchdog/watchdog0", driver=root/"sys/bus/platform/drivers/dw_wdt";
+    fs::create_directories(sys/"device");
+    fs::create_directories(driver);
+    fs::create_directory_symlink(driver,sys/"device/driver");
+    replace_file(sys/"identity","Synopsys DesignWare Watchdog\n");
+    replace_file(sys/"nowayout","0\n");
+    replace_file(sys/"state","inactive\n");
+    replace_file(sys/"dev","247:0\n");
+    check(!watchdog_idle(root,ctl));
+    fake_device=root/"dev/watchdog0"; // lstat only; no actual device exists
+    check(watchdog_idle(root,ctl));
+    for (auto key:{"dev","identity","nowayout","state"}) {
+        auto saved=read_file(sys/key);
+        replace_file(sys/key,"1\n");
+        check(!watchdog_idle(root,ctl));
+        replace_file(sys/key,saved);
+    }
+    for (auto bad:{"show","idle","is-enabled"}) {
+        failure=bad;
+        check(!watchdog_idle(root,ctl));
+    }
+    failure.clear();
+    fs::remove(sys/"device/driver");
+    fs::create_directory_symlink(driver.parent_path(),sys/"device/driver");
+    check(!watchdog_idle(root,ctl));
+    fake_device.clear();
     reset(); replace_file(unit,"# ExecStart=/usr/local/sbin/eaidk-trial-feed\n");
     check(deploy_feeder(root,ctl)==5 && !fs::exists(bin));
     reset(); fs::create_symlink(argv[1],bin);

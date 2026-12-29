@@ -9,4 +9,6 @@ int deploy_feeder(const Path &root,const Systemctl &ctl);
 int install_feeder();
 bool feeder_control(std::string_view action);
 bool loaded_feeder(std::string_view properties);
+bool idle_feeder(std::string_view properties);
+bool watchdog_idle(const Path &root,const Systemctl &ctl);
 }

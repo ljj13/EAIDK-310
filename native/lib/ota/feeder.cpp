@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <iostream>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 namespace eaidk::update {
@@ -54,7 +55,7 @@ auto objects(const Path &root) {
     return files;
 }
 }
-bool loaded_feeder(std::string_view properties) {
+static bool exact_properties(std::string_view properties,const std::array<std::string_view,4> &expected) {
     // Empty properties are only guaranteed to be printed with --all.
     unsigned seen=0;
     while (!properties.empty()) {
@@ -63,18 +64,35 @@ bool loaded_feeder(std::string_view properties) {
         auto line=properties.substr(0,end);
         properties.remove_prefix(end+1);
         unsigned bit=0;
-        if (line=="FragmentPath=/etc/systemd/system/eaidk-ota-trial-feed.service") bit=1;
-        else if (line=="DropInPaths=") bit=2;
-        else if (line=="LoadState=loaded") bit=4;
-        else if (line=="NeedDaemonReload=no") bit=8;
-        else return false;
-        if (seen&bit) return false;
+        for (size_t i=0;i<expected.size();++i) if (line==expected[i]) bit=1u<<i;
+        if (!bit || (seen&bit)) return false;
         seen|=bit;
     }
     return seen==15;
 }
+bool loaded_feeder(std::string_view properties) {
+    return exact_properties(properties,{"FragmentPath=/etc/systemd/system/eaidk-ota-trial-feed.service",
+                                        "DropInPaths=","LoadState=loaded","NeedDaemonReload=no"});
+}
+bool idle_feeder(std::string_view properties) {
+    return exact_properties(properties,{"ActiveState=inactive","SubState=dead","MainPID=0","Result=success"});
+}
+
+// Pre-arm only. Opening a watchdog can start it: inspect metadata instead.
+bool watchdog_idle(const Path &root,const Systemctl &ctl) {
+    const auto sys=root/"sys/class/watchdog/watchdog0";
+    struct stat node{};
+    if (lstat((root/"dev/watchdog0").c_str(),&node) || !S_ISCHR(node.st_mode)) return false;
+    const auto id=std::to_string(major(node.st_rdev))+":"+std::to_string(minor(node.st_rdev))+"\n";
+    return read_file(sys/"dev",64)==id && read_file(sys/"identity",128)=="Synopsys DesignWare Watchdog\n" &&
+           std::filesystem::canonical(sys/"device/driver")==root/"sys/bus/platform/drivers/dw_wdt" &&
+           read_file(sys/"nowayout",32)=="0\n" && feeder_ready(root,ctl) && ctl("idle") &&
+           read_file(sys/"state",32)=="inactive\n";
+}
 bool feeder_control(std::string_view action) {
     std::vector<std::string> argv{"/usr/bin/systemctl",std::string(action)};
+    if (action=="idle") argv={"/usr/bin/systemctl","show","--all","--property=ActiveState","--property=SubState",
+                              "--property=MainPID","--property=Result"};
     if (action=="show") argv.insert(argv.end(),{"--all","--property=FragmentPath","--property=DropInPaths",
                                                 "--property=LoadState","--property=NeedDaemonReload"});
     if (action!="daemon-reload") argv.emplace_back(service);
@@ -82,6 +100,7 @@ bool feeder_control(std::string_view action) {
     if (!result.ok()) return false;
     if (action=="is-enabled") return result.out=="enabled\n";
     if (action=="show") return loaded_feeder(result.out);
+    if (action=="idle") return idle_feeder(result.out);
     return true;
 }
 bool feeder_ready(const Path &root,const Systemctl &ctl) {
