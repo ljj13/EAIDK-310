@@ -91,6 +91,79 @@ storage::Payload staged_payload(const Path &dir,const json &state,const std::str
     return storage::verify_payload(tree);
 }
 
+std::string install_modules(const Path &modules,const Path &root,const storage::Payload &payload,
+                            const std::string &id,const std::string &digest,bool verify_only) {
+    check(storage::kernel_id(id) && digest.size()==64 && digest.find_first_not_of("0123456789abcdef")==digest.npos &&
+          payload.modules=="root/lib/modules/"+id && payload.module_count,"invalid module binding");
+    // Resolve Debian's one standard usr-merge link, not arbitrary user-provided aliases.
+    auto parent=modules;
+    if (parent=="/lib/modules" && fs::is_symlink("/lib") && fs::read_symlink("/lib")=="usr/lib") parent="/usr/lib/modules";
+    check_parents(parent);
+    trusted(parent,true);
+    auto dest=parent/id,work=parent/(".eaidk-install-"+digest);
+    auto prefix=payload.modules+"/";
+    storage::Payload expected;
+    for (auto &[name,hash]:payload.hashes) if (name.starts_with(prefix)) {
+        auto rel=name.substr(prefix.size());
+        storage::checked(root/payload.modules,rel);
+        expected.hashes.emplace(rel,hash);
+    }
+    auto marker="release="+id+"\nbundle="+digest+"\n";
+    constexpr auto identity=".eaidk-ota-installed";
+    Sha256 hash;
+    hash.update(marker.data(),marker.size());
+    check(expected.hashes.emplace(identity,hash.finish()).second,"unexpected module marker");
+    auto result=expected.hashes.at("modules.dep")+" ("+std::to_string(payload.module_count)+" modules)";
+    auto verify=[&](const Path &path,bool sync) {
+        verify_tree(path,expected,sync);
+        check(storage::audit_modules(path)==payload.module_count,"installed module count mismatch");
+    };
+    if (!present(dest)) {
+        check(!verify_only,"missing installed modules");
+        // Private per-bundle scratch only. Never exchange or replace a release directory.
+        if (present(work)) {
+            trusted(work,true);
+            auto device=[](const Path &path) {
+                struct stat st{};
+                check(!lstat(path.c_str(),&st),"cannot identify module filesystem");
+                return st.st_dev;
+            };
+            auto dev=device(parent);
+            check(device(work)==dev,"foreign module work directory");
+            size_t count=0;
+            for (fs::recursive_directory_iterator it(work),end;it!=end;++it) {
+                check(++count<=20002 && it.depth()<40 && !interrupted() && device(it->path())==dev,"invalid interrupted install");
+                trusted(it->path(),fs::is_directory(it->symlink_status()));
+            }
+            fs::remove_all(work);
+        }
+        check(!mkdir(work.c_str(),0700),"module scratch creation failed");
+        for (auto &[rel,sum]:expected.hashes) {
+            check(!interrupted(),"module install interrupted");
+            if (rel==identity) continue;
+            auto path=work/rel;
+            fs::create_directories(path.parent_path());
+            check(fs::copy_file(root/payload.modules/rel,path) && !chmod(path.c_str(),0644),"module copy failed");
+        }
+        replace_file(work/identity,marker);
+        for (auto &entry:fs::recursive_directory_iterator(work)) if (entry.is_directory())
+            check(!chmod(entry.path().c_str(),0755),"module directory permissions");
+        check(!chmod(work.c_str(),0755),"module tree permissions");
+        verify(work,true);
+        check(!interrupted() && !renameat2(AT_FDCWD,work.c_str(),AT_FDCWD,dest.c_str(),RENAME_NOREPLACE),
+              "module tree publication failed");
+    } else {
+        trusted(dest,true);
+        auto file=dest/identity;
+        if (!present(file)) throw Conflict("unmanaged module destination");
+        trusted(file,false);
+        if (read_file(file,512)!=marker) throw Conflict("conflicting module destination");
+    }
+    if (!verify_only) barrier(parent); // Also retry a failed post-rename sync.
+    verify(dest,false);
+    return result;
+}
+
 int stage(const Path &dir,const Path &file) {
     if (!fs::is_regular_file(fs::symlink_status(file))) throw std::runtime_error("expected regular bundle");
     // As in the original CLI, unprivileged users may stage in their own private store.
