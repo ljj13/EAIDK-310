@@ -84,9 +84,17 @@ static enum raw_error snapshot(int fd, struct raw_snapshot *s) {
     return RAW_OK;
 }
 
-static enum raw_error transact(int fd, const struct raw_request *r, struct raw_snapshot *s) {
+static enum raw_error transact(int fd, const struct raw_request *r, struct raw_snapshot *s,
+                               const struct raw_snapshot *expected) {
     enum raw_error err = snapshot(fd, s);
     if (err || r->action == RAW_INSPECT) return err;
+    if (expected) {
+        if (memcmp(expected->sectors, s->sectors, sizeof s->sectors)) return RAW_CONFLICT;
+        if (s->selection || s->pair.errors[0] || s->pair.errors[1]) return RAW_INVALID;
+        // Do not arm over a historical trial, even on the non-authoritative side.
+        if (r->action == RAW_ARM && (s->pair.records[0].upgrade || s->pair.records[1].upgrade))
+            return RAW_ARMED;
+    }
     for (unsigned pass = 0; pass < 2; ++pass) {
         struct raw_step step;
         err = raw_plan(&step, s->sectors[0], s->sectors[1], r->action, r->label, r->length);
@@ -107,7 +115,8 @@ static enum raw_error transact(int fd, const struct raw_request *r, struct raw_s
     return RAW_INVALID;
 }
 
-enum raw_error raw_execute(const struct raw_request *r, struct raw_snapshot *out) {
+static enum raw_error execute_request(const struct raw_request *r, struct raw_snapshot *out,
+                                      const struct raw_snapshot *expected) {
     if (!out || !r || !r->path) return RAW_INVALID;
     *out = (struct raw_snapshot){.pair.selected = -1, .selection = RAW_INVALID};
     bool write = r->action != RAW_INSPECT;
@@ -115,6 +124,7 @@ enum raw_error raw_execute(const struct raw_request *r, struct raw_snapshot *out
     struct stat before, st;
     if (lstat(r->path, &before)) return RAW_IO;
     bool block = S_ISBLK(before.st_mode);
+    if (expected && r->device != block) return RAW_IDENTITY;
     if (block) {
         if (!r->device || strcmp(r->path, "/dev/mmcblk2") || (write && (getuid() || geteuid())))
             return RAW_DENIED;
@@ -134,9 +144,20 @@ enum raw_error raw_execute(const struct raw_request *r, struct raw_snapshot *out
         if (lock < 0) { result = RAW_BUSY; goto done; }
         if (write && !marker()) { result = RAW_DENIED; goto done; }
     }
-    result = transact(fd, r, out);
+    result = transact(fd, r, out, expected);
 done:
     if (lock >= 0 && close(lock)) result = RAW_IO;
     if (close(fd)) result = RAW_IO;
     return result;
+}
+
+enum raw_error raw_execute(const struct raw_request *r, struct raw_snapshot *out) {
+    return execute_request(r, out, nullptr);
+}
+
+enum raw_error raw_execute_if(const struct raw_request *r, const struct raw_snapshot *expected,
+                              struct raw_snapshot *out) {
+    if (!r || !expected || expected == out || (r->action != RAW_ARM && r->action != RAW_CLEAR))
+        return RAW_INVALID;
+    return execute_request(r, out, expected);
 }

@@ -96,7 +96,60 @@ static void power(int fd) {
     CHECK(raw_execute(&req,&s) == RAW_OK && writes == 1);
     committed();
 }
+static void conditional(int fd) {
+    reset(fd,false);
+    struct raw_snapshot before, armed;
+    req.action=RAW_INSPECT;
+    CHECK(raw_execute(&req,&before)==RAW_OK);
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_INVALID);
+    req.action=RAW_ARM;
+    CHECK(raw_execute_if(&req,nullptr,&s)==RAW_INVALID);
+    CHECK(raw_execute_if(&req,&before,&before)==RAW_INVALID);
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_ARMED && !writes);
+    req.action=RAW_CLEAR;
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_OK && writes==1);
+    committed();
+    before=s;
+    writes=0;
+    req.action=RAW_ARM;
+    req.device=true;
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_DENIED);
+    req.allow_block_write=true;
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_IDENTITY);
+    req.device=false;
+    CHECK(!flock(fd,LOCK_EX));
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_BUSY);
+    CHECK(!flock(fd,LOCK_UN));
+    for (int i=0;i<2;++i) {
+        uint8_t bytes[RAW_SIZE];
+        struct raw_record other=before.pair.records[i];
+        other.label[0]='x'; // valid CRC, same sequence, same count and upgrade
+        raw_encode(bytes,&other);
+        CHECK(__real_pwrite(fd,bytes,RAW_SIZE,offsets[i])==RAW_SIZE);
+        CHECK(raw_execute_if(&req,&before,&s)==RAW_CONFLICT && !writes);
+        CHECK(!memcmp(s.sectors[i],bytes,RAW_SIZE));
+        CHECK(__real_pwrite(fd,before.sectors[i],RAW_SIZE,offsets[i])==RAW_SIZE);
+    }
+    CHECK(raw_execute_if(&req,&before,&armed)==RAW_OK && writes==1);
+    CHECK(armed.pair.selected==0 && armed.pair.records[0].sequence==79);
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_CONFLICT && writes==1);
+    req.action=RAW_CLEAR;
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_CONFLICT && writes==1);
+    writes=0;
+    fault=SECOND;
+    CHECK(raw_execute_if(&req,&armed,&s)==RAW_IO && writes==2);
+    fault=NONE;
+    CHECK(raw_execute_if(&req,&armed,&s)==RAW_CONFLICT && writes==2);
+    req.action=RAW_INSPECT;
+    CHECK(raw_execute(&req,&before)==RAW_OK && before.pair.selected==1);
+    CHECK(before.pair.records[0].upgrade && !before.pair.records[1].upgrade);
+    req.action=RAW_CLEAR;
+    CHECK(raw_execute_if(&req,&before,&s)==RAW_OK && writes==3);
+    committed();
+    CHECK(raw_execute_if(&req,&armed,&s)==RAW_CONFLICT && writes==3);
+}
 static void race(int fd) {
+    conditional(fd);
     reset(fd,false);
     char alias[128];
     snprintf(alias,sizeof alias,"%s.alias",name);

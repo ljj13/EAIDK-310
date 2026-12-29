@@ -35,6 +35,11 @@ struct raw_request {
 // The OTA caller owns candidate/local authorization. Inspect returns RAW_OK
 // on complete reads; selection and pair.errors report damaged media separately.
 enum raw_error raw_execute(const struct raw_request *request, struct raw_snapshot *out);
+// OTA writes only: compare both exact preflight sectors under the exclusive lock.
+// Device mode requires actual eMMC. Image mode is for isolated fixtures.
+// As with raw_execute, the caller must first establish local authorization.
+enum raw_error raw_execute_if(const struct raw_request *request, const struct raw_snapshot *expected,
+                              struct raw_snapshot *out);
 // Validate an already open whole eMMC device, never a regular image.
 bool raw_emmc_fd(int fd);
 enum raw_route { RAW_STABLE, RAW_CANDIDATE, RAW_ALTBOOT };
