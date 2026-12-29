@@ -123,7 +123,7 @@ int ota(Args args) {
     while (n<args.size() && args[n].starts_with('-')) {
         auto arg=args[n++];
         if (arg=="--help" || arg=="-h") {
-            std::puts("Usage: eaidk-ota [--json] [--state-dir DIR] [--boot-dir DIR] [--backend auto|none|raw] [--raw-device PATH] status|history|audit-offline ROOT|inspect BUNDLE|verify BUNDLE [--release RELEASE]");
+            std::puts("Usage: eaidk-ota [--json] [--state-dir DIR] [--boot-dir DIR] [--backend auto|none|raw] [--raw-device PATH] status|history|audit-offline ROOT|inspect BUNDLE|verify BUNDLE [--release RELEASE]|stage BUNDLE");
             return 0;
         }
         if (arg!="--json" && !arg.contains('=') && n<args.size()) ++n;
@@ -141,8 +141,9 @@ int ota(Args args) {
         print_json(storage::offline(args[1]));
         return 0;
     }
-    if (args.size()!=1) throw UsageError("invalid OTA arguments");
     auto dir=query_path(opts,"--state-dir","EAIDK_OTA_STATE","/var/lib/eaidk-ota");
+    if (cmd=="stage" && args.size()==2 && !args[1].starts_with('-')) return stage(dir,args[1]);
+    if (args.size()!=1) throw UsageError("invalid OTA arguments");
     if (cmd=="history") history(dir,machine);
     else if (cmd=="status") status(dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),backend,
         opts.contains("--raw-device")?opts.at("--raw-device"):"/dev/mmcblk2",machine);

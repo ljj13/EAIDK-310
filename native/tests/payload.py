@@ -83,6 +83,7 @@ def fixture(parent, changes=None, report=None, special=''):
                     dirs.add(folder)
                     entry = tarfile.TarInfo(str(folder)+'/')
                     entry.type = tarfile.DIRTYPE
+                    entry.mode = 0o755
                     tar.addfile(entry)
             entry = tarfile.TarInfo(str(path))
             entry.size = len(content)

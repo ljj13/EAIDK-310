@@ -1,0 +1,140 @@
+#include "ota_bundle.hpp"
+#include <fcntl.h>
+#include <iostream>
+#include <optional>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace eaidk::update {
+namespace {
+namespace fs=std::filesystem;
+void check(bool ok,const char *why) {
+    if (!ok) throw std::runtime_error(why);
+}
+bool present(const Path &p) { return fs::symlink_status(p).type()!=fs::file_type::not_found; }
+void trusted(const Path &p,bool directory) {
+    struct stat st{};
+    check(!lstat(p.c_str(),&st) && st.st_uid==geteuid() && !(st.st_mode&0022) &&
+          (directory?S_ISDIR(st.st_mode):S_ISREG(st.st_mode) && st.st_nlink==1),"unsafe staged object");
+}
+void barrier(const Path &p,bool directory=true) {
+    Fd fd(open(p.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|(directory?O_DIRECTORY:0)));
+    if (fsync(fd.get())) throw std::system_error(errno,std::generic_category(),"stage sync");
+}
+void prepare(const Path &p) {
+    if (!present(p)) check(!mkdir(p.c_str(),0700),"create staging directory");
+    trusted(p,true);
+    barrier(p.parent_path());
+}
+void check_parents(const Path &dir) {
+    check(dir.is_absolute() && dir==dir.lexically_normal(),"noncanonical state directory");
+    for (auto p=dir.parent_path();p!="/";p=p.parent_path()) {
+        struct stat st{};
+        check(!lstat(p.c_str(),&st) && S_ISDIR(st.st_mode) &&
+              (st.st_uid==0 || st.st_uid==geteuid()) &&
+              (!(st.st_mode&0022) || (st.st_mode&S_ISVTX)),"unsafe state parent");
+    }
+}
+// Dedicated extraction area, never enumerated as a candidate by status or prune.
+void recover(const Path &work) {
+    for (auto &entry:fs::directory_iterator(work)) {
+        auto name=entry.path().filename().string();
+        constexpr std::string_view prefix=".eaidk-bundle-";
+        check(name.starts_with(prefix) && name.size()==prefix.size()+6,"unexpected stage scratch entry");
+        trusted(entry.path(),true);
+        fs::remove_all(entry.path());
+    }
+    barrier(work);
+}
+void verify_tree(const Path &root,const storage::Payload &payload,bool sync) {
+    trusted(root,true);
+    std::vector<Path> dirs{root};
+    size_t count=0;
+    for (fs::recursive_directory_iterator it(root),end;it!=end;++it) {
+        check(!interrupted() && it.depth()<40 && dirs.size()+count<=20000,"stage interrupted or oversized");
+        const auto &path=it->path();
+        bool directory=fs::is_directory(it->symlink_status());
+        trusted(path,directory);
+        if (directory) { dirs.push_back(path); continue; }
+        auto name=path.lexically_relative(root).string();
+        if (sync) barrier(path,false);
+        check(payload.hashes.contains(name) && sha256(path,96*1024*1024)==payload.hashes.at(name),"stage digest mismatch");
+        ++count;
+    }
+    check(count==payload.hashes.size(),"stage incomplete");
+    if (sync) for (auto i=dirs.rbegin();i!=dirs.rend();++i) barrier(*i);
+}
+}
+
+int stage(const Path &dir,const Path &file) {
+    if (!fs::is_regular_file(fs::symlink_status(file))) throw std::runtime_error("expected regular bundle");
+    // As in the original CLI, unprivileged users may stage in their own private store.
+    if (dir=="/var/lib/eaidk-ota") require_root();
+    check_parents(dir);
+    Store store(dir);
+    auto state=store.read();
+    auto phase=state.at("state");
+    if (phase=="FAILED" && (state.contains("candidate_identity") || state.contains("installed"))) return 5;
+    if (phase!="IDLE" && phase!="STAGED" && phase!="COMMITTED" && phase!="ROLLED_BACK" && phase!="FAILED")
+        return 5;
+    auto work=dir/".stage-work",staging=dir/"staging";
+    prepare(work);
+    prepare(staging);
+    recover(work);
+    std::optional<storage::Archive> input;
+    storage::Payload payload;
+    try {
+        input.emplace(file,work);
+        verify_bundle(file,*input,{},&payload);
+    } catch (const std::exception &e) {
+        log_error(std::string("VERIFY=FAIL: ")+e.what());
+        return 2; // Never replace live state with FAILED on bad input.
+    }
+    const auto &a=*input;
+    auto target=staging/a.release;
+    bool existing=present(target);
+    bool same=state.contains("release") && state.at("release")==a.release;
+    if (same && state.contains("bundle_sha256") && state.at("bundle_sha256")!=a.digest) return 5;
+    if ((phase=="STAGED" && (!same || !state.contains("bundle_sha256"))) || (phase=="COMMITTED" && same)) return 5;
+    auto hash=a.digest+"\n";
+    auto manifest=sha256(a.root/"manifest.json",4*1024*1024);
+    if (same && state.contains("manifest_sha256") && state.at("manifest_sha256")!=manifest) return 5;
+    payload.hashes.emplace("manifest.json",manifest);
+    Sha256 marker;
+    marker.update(hash.data(),hash.size());
+    payload.hashes.emplace(".bundle.sha256",marker.finish());
+    if (existing) {
+        trusted(target,true);
+        auto path=target/".bundle.sha256";
+        if (!present(path) || read_file(path,128)!=hash) return 5;
+    } else {
+        replace_file(a.root/".bundle.sha256",hash);
+        verify_tree(a.root,payload,true);
+        check(!interrupted(),"stage interrupted");
+        if (renameat2(AT_FDCWD,a.root.c_str(),AT_FDCWD,target.c_str(),RENAME_NOREPLACE))
+            throw std::system_error(errno,std::generic_category(),"publish staging tree");
+        barrier(a.root.parent_path());
+    }
+    barrier(staging);
+    verify_tree(target,payload,existing);
+    // A crash between the tree rename and metadata intent leaves only an inert
+    // complete directory. Retry revalidates it against the fresh archive above.
+    if (!(same && phase=="STAGED" && state.value("manifest_sha256","")==manifest && state.contains("bundle_sha256"))) {
+        json event{{"release",a.release},{"bundle_sha256",a.digest}};
+        auto next=event;
+        next["manifest_sha256"]=manifest;
+        next["state"]="STAGED";
+        next["history"]=json::array();
+        if (phase=="COMMITTED" && state.contains("release")) next["previous_release"]=state.at("release");
+        if (same && phase=="STAGED") {
+            next=state;
+            next.update(event);
+            next["manifest_sha256"]=manifest;
+        }
+        store.publish(next,event);
+    }
+    if (existing) std::cout<<"STAGE=PASS (already staged, idempotent) release="<<a.release<<'\n';
+    else std::cout<<"STAGE=PASS release="<<a.release<<" at "<<target.string()<<'\n';
+    return std::cout.flush()?0:1;
+}
+}

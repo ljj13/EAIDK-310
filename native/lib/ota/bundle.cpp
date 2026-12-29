@@ -22,7 +22,7 @@ json summary(const Path &file,const storage::Archive &archive) {
             {"total_bytes",total},{"top",top},{"release_hint",json::array({top.substr(0,top.find('-'))})}};
 }
 }
-json verify_bundle(const Path &file,const storage::Archive &a,std::string_view expected) {
+json verify_bundle(const Path &file,const storage::Archive &a,std::string_view expected,storage::Payload *payload) {
     auto &id=a.release;
     if (!expected.empty() && expected!=id) throw std::runtime_error("release_matches_request");
     if (id=="6.12.108-eaidk310-zramfix1" || id=="6.12.111-eaidk310-zramfix1" || id=="6.8.4-rk3328")
@@ -65,6 +65,7 @@ json verify_bundle(const Path &file,const storage::Archive &a,std::string_view e
     pass("no_build_path_leak","leaks: []");
     pass("size_plausible","image="+std::to_string(std::filesystem::file_size(a.root/verified.image))+
                           " uinitrd="+std::to_string(std::filesystem::file_size(a.root/verified.initrd)));
+    if (payload) *payload=std::move(verified);
     return {{"archive",file.string()},{"bundle_sha256",a.digest},{"release",id},{"checks",checks},
             {"all_ok",true},{"verified_at",utc()}};
 }
