@@ -7,6 +7,8 @@ using nlohmann::json;
 json document(const Path &path, size_t limit = 1024*1024);
 json snapshot(const Path &dir);
 std::string utc();
+int arm_candidate(const Path &state_dir,const Path &device);
+int rollback_candidate(const Path &state_dir,const Path &device);
 
 // Metadata only. Boot files, RAW and authorization are never replayed here.
 // Caller establishes a trusted parent and verifies lifecycle preconditions.
