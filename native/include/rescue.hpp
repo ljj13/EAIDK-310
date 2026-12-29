@@ -6,4 +6,11 @@ bool tf_source(std::string_view source);
 void require_tf();
 void check_gpt(int fd);
 Fd emmc(bool writable);
+struct Volumes {
+    Path root,boot,target;
+    int fsck() const;
+    void attach(bool readonly) const;
+    void detach() const;
+};
+Volumes partitions(int disk);
 }

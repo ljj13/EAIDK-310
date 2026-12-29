@@ -6,7 +6,21 @@ int rescue(Args args) {
     if (args.size()!=1) throw UsageError("expected one rescue command");
     auto op=args.front();
     if (op=="--help" || op=="-h") {
-        std::cout<<"Usage: eaidk-rescue gpt | bootstate\n";
+        std::cout<<"Usage: eaidk-rescue gpt | bootstate | fsck | mount-root | umount-root\n"
+                    "fsck: interactive repairs on a terminal; otherwise read-only.\n";
+        return 0;
+    }
+    if (op=="fsck" || op=="mount-root" || op=="umount-root") {
+        auto device=recovery::emmc(true);
+        auto volumes=recovery::partitions(device.get());
+        if (op=="fsck") return volumes.fsck();
+        if (op=="mount-root") {
+            volumes.attach(false);
+            std::cout<<"mounted at /mnt/emmc\n";
+        } else {
+            volumes.detach();
+            std::cout<<"unmounted\n";
+        }
         return 0;
     }
     if (op!="bootstate" && op!="gpt") throw UsageError("unknown rescue command");
