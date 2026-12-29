@@ -1,6 +1,7 @@
 #pragma once
 #include "io.hpp"
 #include <set>
+#include <map>
 namespace eaidk::storage {
 // Private, disposable extraction only. No trust in contents before manifest checks.
 class Archive {
@@ -15,4 +16,10 @@ public:
     Archive &operator=(const Archive &)=delete;
     ~Archive();
 };
+struct Payload {
+    std::string image, initrd, dtb, modules;
+    std::map<std::string,std::string> hashes;
+    size_t module_count{};
+};
+Payload verify_payload(const Archive &archive);
 }

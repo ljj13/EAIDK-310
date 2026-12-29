@@ -29,7 +29,12 @@ applet(bootstate)
 applet(rescue)
 add_library(rescue-data STATIC applets/rescue/disk.cpp applets/rescue/volumes.cpp)
 add_library(boot-files STATIC lib/storage/modules.cpp lib/storage/menu.cpp lib/storage/archive.cpp)
-target_link_libraries(boot-files PUBLIC zstd)
+target_sources(boot-files PRIVATE lib/storage/payload.cpp)
+target_link_libraries(boot-files PUBLIC zstd z)
+add_executable(payload-test tests/payload.cpp)
+target_link_libraries(payload-test PRIVATE boot-files)
+add_test(NAME payload COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/payload.py"
+         ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:payload-test>)
 add_executable(archive-test tests/archive.cpp)
 target_link_libraries(archive-test PRIVATE boot-files)
 add_test(NAME archive COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/archive.py"
