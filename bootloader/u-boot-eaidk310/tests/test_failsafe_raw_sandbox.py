@@ -75,7 +75,10 @@ class RawSandboxStateMatrixTests(unittest.TestCase):
             result = subprocess.run(cmd, cwd=cls.root, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, timeout=1800)
             if result.returncode:
-                raise RuntimeError(f'{cmd}: {result.stdout[-4000:]}')
+                errors = [line for line in result.stdout.splitlines()
+                          if 'error:' in line.lower() or '***' in line or 'undefined reference' in line]
+                detail = '\n'.join(errors[:16])
+                raise RuntimeError(f'{cmd}: {detail}\n{result.stdout[-1200:]}')
 
         run('git', 'clone', '--no-hardlinks', '--no-checkout', '--',
             str(Path(SOURCE).expanduser().resolve()), str(tree))
@@ -89,7 +92,10 @@ class RawSandboxStateMatrixTests(unittest.TestCase):
         with (build / '.config').open('a') as f:
             f.write(FRAGMENT)
         run(*make, 'olddefconfig')
-        run(*make, '-j8', 'KCFLAGS=-fno-stack-protector', 'u-boot', 'dtbs')
+        # Binutils 2.47 honors --target for input too. The input is ELF,
+        # not EFI: specify only the output format; keep EFI apps enabled.
+        efi = ('EFI_TARGET=--output-target=efi-app-x86_64',) if os.uname().machine == 'x86_64' else ()
+        run(*make, '-j8', 'KCFLAGS=-fno-stack-protector', *efi, 'u-boot', 'dtbs')
         cls.dtb = build / 'arch/sandbox/dts/test.dtb'  # includes sandbox,wdt
         config = (build / '.config').read_text().splitlines()
         for item in ('CONFIG_BOOTCOUNT_EAIDK310_RAW=y', 'CONFIG_CMD_SYSBOOT=y',
