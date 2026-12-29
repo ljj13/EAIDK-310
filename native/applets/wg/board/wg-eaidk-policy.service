@@ -1,0 +1,7 @@
+[Unit]
+Description=EAIDK IPv4 egress selection and fail-open supervisor
+After=wg-quick@wg-eaidk.service wg-eaidk-wstunnel.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/eaidk wg recover

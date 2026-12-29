@@ -1,0 +1,13 @@
+[Unit]
+Description=EAIDK single-peer IPv4 forwarding and masquerade
+After=network-online.target wg-quick@wg-eaidk.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/eaidk wg firewall apply
+ExecStop=/usr/local/bin/eaidk wg firewall remove
+
+[Install]
+WantedBy=multi-user.target

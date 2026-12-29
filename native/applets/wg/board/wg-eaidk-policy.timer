@@ -1,0 +1,12 @@
+[Unit]
+Description=Supervise EAIDK WireGuard and restore main-table IPv4 on failure
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=15s
+AccuracySec=1s
+Persistent=true
+Unit=wg-eaidk-policy.service
+
+[Install]
+WantedBy=timers.target
