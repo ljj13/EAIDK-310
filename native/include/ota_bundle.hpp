@@ -10,5 +10,16 @@ storage::Payload staged_payload(const Path &dir,const json &state,const std::str
 struct Conflict : std::runtime_error { using std::runtime_error::runtime_error; };
 json install_plan(const Path &boot,const Path &modules,const Path &root,const std::string &id,const storage::Payload &payload);
 int plan_query(const Path &dir,const Path &boot,const Path &modules,const std::string &id,bool machine);
+std::string stable_uuid(const std::string &args);
+std::string mounted_uuid(const std::string &append);
+struct Candidate {
+    Path path;
+    std::string text;
+    json identity;
+    void verify() const;
+    void publish() const;
+};
+Candidate candidate(const Path &boot,const json &plan,const std::string &id,const std::string &digest,
+                    const std::string &running_uuid,bool hang);
 int bundle_query(Args args,bool machine);
 }

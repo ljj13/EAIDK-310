@@ -34,7 +34,9 @@ struct Volume {
         return !(info.f_flag&ST_RDONLY) && (!info.f_files || info.f_favail>=inodes);
     }
 };
-void stable_args(const string &args) {
+}
+string stable_uuid(const string &args) {
+    string uuid;
     std::istringstream tokens(args);
     unsigned roots=0;
     for (string token;tokens>>token;) {
@@ -48,10 +50,11 @@ void stable_args(const string &args) {
             if (!(dash?c=='-':std::string_view("0123456789abcdefABCDEF").contains(c)))
                 throw std::runtime_error("malformed root UUID");
         }
+        uuid=token.substr(10);
         ++roots;
     }
     if (roots!=1) throw std::runtime_error("ambiguous root UUID");
-}
+    return uuid;
 }
 
 json install_plan(const Path &boot,const Path &modules,const Path &root,const string &id,const storage::Payload &payload) {
@@ -64,7 +67,7 @@ json install_plan(const Path &boot,const Path &modules,const Path &root,const st
         if (name==menu.selected) append=fields.at("APPEND");
         labels.push_back(name);
     }
-    stable_args(append);
+    stable_uuid(append);
     labels.push_back(label);
     json entry={{"label",label},{"APPEND",append},{"note","APPEND inherited verbatim from the current default entry"}};
     json targets,sizes;

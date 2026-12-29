@@ -74,6 +74,12 @@ target_link_options(rescue-volumes-test PRIVATE -Wl,--wrap=renameat2)
 if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   add_library(ota-data STATIC lib/ota/store.cpp)
   target_sources(ota-data PRIVATE lib/ota/auth.cpp lib/ota/console.cpp)
+  target_sources(ota-data PRIVATE lib/ota/candidate.cpp)
+  add_executable(ota-candidate-test tests/ota_candidate.cpp)
+  target_link_libraries(ota-candidate-test PRIVATE ota-data)
+  target_link_options(ota-candidate-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=renameat)
+  add_test(NAME ota-candidate COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_candidate.py"
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-candidate-test>)
   add_executable(ota-auth-test tests/ota_auth.cpp)
   target_link_libraries(ota-auth-test PRIVATE ota-data)
   add_test(NAME ota-auth COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_auth.py"
