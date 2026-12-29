@@ -146,10 +146,11 @@ void Volumes::attach(bool readonly) const {
         throw;
     }
 }
-void Volumes::audit() const {
+int Volumes::audit(int status_disk) const {
     auto before=inspect(*this);
     auto child=target/"boot";
     nlohmann::json report;
+    int result=0;
     if (!before.root) attach(true);
     else {
         safe_dir(target.parent_path());
@@ -167,13 +168,15 @@ void Volumes::audit() const {
     };
     try {
         check(inspect(*this).boot,"unverified boot mount");
-        report=storage::offline(target);
+        if (status_disk>=0) result=overview(target,status_disk,std::cout);
+        else report=storage::offline(target);
     } catch (...) {
         cleanup();
         throw;
     }
     cleanup();
-    print_json(report);
+    if (status_disk<0) print_json(report);
+    return result;
 }
 void Volumes::detach() const {
     auto m=inspect(*this);

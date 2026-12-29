@@ -3,13 +3,14 @@
 #include "runtime.hpp"
 namespace eaidk::recovery {
 bool tf_source(std::string_view source);
-void require_tf();
+std::string require_tf();
+int overview(const Path &target,int disk,std::ostream &out);
 void check_gpt(int fd);
 Fd emmc(bool writable);
 struct Volumes {
     Path root,boot,target;
     int fsck() const;
-    void audit() const;
+    int audit(int status_disk=-1) const;
     void attach(bool readonly) const;
     void detach() const;
 };

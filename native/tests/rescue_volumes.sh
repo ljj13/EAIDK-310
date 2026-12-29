@@ -66,6 +66,12 @@ for f in Image uInitrd board.dtb; do echo "$f" >"$res/$f"; done
 printf 'DEFAULT recovery\nLABEL recovery\nLINUX /rescue/%s/Image\nINITRD /rescue/%s/uInitrd\nFDT /rescue/%s/board.dtb\nAPPEND root=fixture\n' "$id" "$id" "$id" >"$dest/boot/extlinux/extlinux.conf"
 check audit >"$work/report"
 grep -q OFFLINE "$work/report"
+rc=0; check status >"$work/report" || rc=$?
+[[ $rc == 1 ]]
+grep -q 'state:      unreadable' "$work/report"
+grep -q 'seq=78' "$work/report"
+mkdir -p "$dest/var/lib/eaidk-ota"
+printf '{"state":"COMMITTED","release":"%s"}\n' "$id" >"$dest/var/lib/eaidk-ota/state.json"
 mountpoint -q "$dest/boot"
 umount "$dest/boot"
 check audit >/dev/null
@@ -73,6 +79,10 @@ mountpoint -q "$dest"
 if mountpoint -q "$dest/boot"; then exit 1; fi
 check detach
 snapshot=$(sha256sum "$work/a" "$work/b")
+check status >"$work/report"
+grep -q 'COMMITTED' "$work/report"
+grep -q 'default recovery' "$work/report"
+if mountpoint -q "$dest"; then exit 1; fi
 check audit >/dev/null
 [[ $(sha256sum "$work/a" "$work/b") == "$snapshot" ]]
 if mountpoint -q "$dest"; then exit 1; fi

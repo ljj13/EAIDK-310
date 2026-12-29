@@ -53,7 +53,7 @@ bool tf_source(std::string_view source) {
     return !source.empty() && source.size()<=3 && source.front()!='0' &&
            source.find_first_not_of("0123456789")==source.npos;
 }
-void require_tf() {
+std::string require_tf() {
     auto r=run({"/usr/bin/findmnt","-n","-o","SOURCE","/"});
     if (r.out.ends_with('\n')) r.out.pop_back();
     struct stat root{},node{};
@@ -61,7 +61,8 @@ void require_tf() {
            S_ISBLK(node.st_mode) && node.st_rdev==root.st_dev,"not booted from TF");
     auto sys="/sys/class/block/"+r.out.substr(5,7);
     ensure(read_file(sys+"/device/type",32)=="SD\n" &&
-           read_file(sys+"/"+r.out.substr(5)+"/dev",32)==devno(root.st_dev),"TF identity mismatch");
+            read_file(sys+"/"+r.out.substr(5)+"/dev",32)==devno(root.st_dev),"TF identity mismatch");
+    return r.out.substr(0,12);
 }
 void check_gpt(int fd) {
     ensure(lseek(fd,0,SEEK_END)==static_cast<off_t>(sectors*512),"unexpected eMMC capacity");

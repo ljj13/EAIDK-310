@@ -39,7 +39,11 @@ add_executable(modules-test tests/modules.cpp)
 target_link_libraries(modules-test PRIVATE boot-files)
 add_test(NAME module-index COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/modules.py"
          ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:modules-test>)
-target_sources(rescue-data PRIVATE applets/rescue/restore.cpp)
+target_sources(rescue-data PRIVATE applets/rescue/restore.cpp applets/rescue/status.cpp)
+add_executable(rescue-status-test tests/rescue_status.cpp)
+target_link_libraries(rescue-status-test PRIVATE rescue-data)
+add_test(NAME rescue-status COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/rescue_status.py"
+         ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:rescue-status-test>)
 add_executable(rescue-restore-test tests/rescue_restore.cpp)
 target_link_libraries(rescue-restore-test PRIVATE rescue-data)
 target_link_options(rescue-restore-test PRIVATE -Wl,--wrap=fsync,--wrap=pread,--wrap=pwrite)
