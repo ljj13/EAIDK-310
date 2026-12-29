@@ -1,0 +1,1 @@
+APPLET(echo)
