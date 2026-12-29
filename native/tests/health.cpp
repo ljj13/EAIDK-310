@@ -11,6 +11,6 @@ int main(int argc,char **argv) {
         if (!fixture.contains(key)) return {127,eaidk::Stop::exited,{},{}};
         auto &entry=fixture.at(key);
         return {entry.at(0).get<int>(),eaidk::Stop::exited,entry.at(1).get<string>(),{}};
-    },false};
+    },fixture.value("_root",false),1000};
     std::cout << src.collect(argv[2]).dump() << '\n';
 }

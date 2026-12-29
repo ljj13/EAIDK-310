@@ -329,6 +329,7 @@ Json Source::collect(std::string_view view) const {
     else if (view=="boot") data.update(boot());
     else if (view=="storage") data.update(storage());
     else if (view=="network") data.update(network());
+    else if (view=="wireguard") data.update(wireguard());
     else if (view=="usb") data.update(Json{{"identity",identity()},{"usb",usb(*this)}});
     else throw UsageError("unknown health view");
     return data;

@@ -5,6 +5,11 @@
 namespace eaidk {
 using namespace monitor;
 static Result execute(Words args, int timeout) {
+    if (args.front()=="/usr/local/sbin/eaidk-wg") {
+        std::error_code ec;
+        if (!std::filesystem::equivalent(args.front(),"/proc/self/exe",ec)) return {127,Stop::exited,{},{}};
+        return run(args,std::chrono::seconds(timeout),512*1024);
+    }
     for (const char *dir : {"/usr/sbin/", "/usr/bin/"}) {
         string exe = dir + args.front();
         if (access(exe.c_str(), X_OK)) continue;
@@ -34,7 +39,7 @@ static void render(const Json &j, const string &pad = {}) {
 }
 int health(Args args) {
     for (auto arg : args) {
-        if (arg=="-h" || arg=="--help") { std::puts("Usage: eaidk-health {status,boot,usb,storage,network} [--json]"); return 0; }
+        if (arg=="-h" || arg=="--help") { std::puts("Usage: eaidk-health {status,boot,usb,storage,network,wireguard} [--json]"); return 0; }
         if (arg=="--version") { std::puts("eaidk-health 1.1.0"); return 0; }
     }
     auto opts = parse(args,{"--json"},{});

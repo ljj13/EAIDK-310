@@ -160,3 +160,37 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/'sys/block/mmcblk2boot0/device').symlink_to(root/dev)
     actual = json.loads(subprocess.check_output([*sys.argv[1:],root,'storage'],timeout=8,input=b'{}'))
     assert actual['emmc_sysfs']['block_dev']=='/dev/mmcblk2' and actual['emmc_sysfs']['sectors']==65536
+    responses.clear()
+    scope['_is_root'] = lambda: responses.get('_root',False)
+    with patch('time.time',return_value=1000), patch.dict(os.environ,EAIDK_HEALTH_WG_IFACE='wg-test',
+            EAIDK_HEALTH_WG_MARK='0x66',EAIDK_HEALTH_WG_TABLE='66',EAIDK_HEALTH_WG_MAX_AGE='bad'):
+        check('wireguard')
+        responses['wg show wg-test public-key']=(1,'')
+        check('wireguard')
+        responses.update({'_root':True,'nft list table inet wg_eaidk_policy':(1,''),
+            'ip rule show':(0,'10: from all fwmark 0x80000 lookup 52'),
+            '/usr/local/sbin/eaidk-wg diagnose':(1,'strict_process=yes\ntls_live=no\ntcp_2= a=b\ntcp_x=ignore\nextra=ignore')})
+        check('wireguard')
+        put('sys/class/net/wg-test/mtu','1280')
+        responses.update({
+            'systemctl is-active wg-quick@wg-test.service':(0,'active'),
+            'systemctl is-enabled wg-eaidk-policy.timer':(0,'enabled'),
+            'ip -o -4 addr show dev wg-test':(0,'3: wg-test inet 192.0.2.3/32'),
+            'wg show wg-test public-key':(0,'server'), 'wg show wg-test listen-port':(0,'12345'),
+            'wg show wg-test latest-handshakes':(0,'a 820\nb 0\nc 819\nd 1001\nbad not-a-number'),
+            'wg show wg-test transfer':(0,'b 0 0\na 18446744073709551615 4\nc 2 3\nd 0 4'),
+            'wg show wg-test endpoints':(0,'a [2001:db8::1]:443\ne (none)'),
+            'wg show wg-test allowed-ips':(0,'a 0.0.0.0/0,::/0'),
+            'wg show wg-test persistent-keepalive':(0,'a 25\nb off'),
+            'ip rule show':(0,'100: from all fwmark 0x66 lookup 66'),
+            'ip route show table wgexit':(0,'default dev wg-test scope link'),
+            'ip -4 route show default':(0,'default via 192.0.2.1'),
+            'nft list table inet wg_eaidk_policy':(0,''),
+        })
+        check('wireguard')
+        os.environ['EAIDK_HEALTH_WG_MAX_AGE']='179'
+        check('wireguard')
+        os.environ['EAIDK_HEALTH_WG_MAX_AGE']='180'
+        responses['ip route show table wgexit']=(0,'default dev wg-test2')
+        result=json.loads(subprocess.check_output([*sys.argv[1:],root,'wireguard'],timeout=8,input=json.dumps(responses).encode()))
+        assert result['wireguard']['egress']['state']=='degraded-or-unknown'

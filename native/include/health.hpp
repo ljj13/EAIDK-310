@@ -18,6 +18,7 @@ struct Source {
     string prefix;
     std::function<Result(Words, int)> command;
     bool root;
+    int64_t snapshot_time = -1;
     string text(const string &path) const;
     Words entries(const string &dir, std::string_view starts) const;
     Result cmd(Words args, int timeout=20) const { return command(std::move(args),timeout); }
@@ -29,6 +30,7 @@ struct Source {
     Json boot() const;
     Json storage() const;
     Json network() const;
+    Json wireguard() const;
     Json collect(std::string_view view) const;
 };
 }
