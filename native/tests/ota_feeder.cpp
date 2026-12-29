@@ -25,6 +25,12 @@ int main(int argc,char **argv) {
     using namespace eaidk::update;
     namespace fs=std::filesystem;
     auto check=[](bool ok){ if (!ok) throw std::runtime_error("feeder install assertion"); };
+    const std::string base="LoadState=loaded\nFragmentPath=/etc/systemd/system/eaidk-ota-trial-feed.service\n";
+    const std::string good=base+"DropInPaths=\nNeedDaemonReload=no\n";
+    check(loaded_feeder(good));
+    for (auto bad:{base,good+"DropInPaths=\n","X"+good,good+"LoadState=masked\n",
+                  base+"DropInPaths=/etc/override.conf\nNeedDaemonReload=no\n",
+                  base+"DropInPaths=\nNeedDaemonReload=yes\n"}) check(!loaded_feeder(bad));
     char temp[]="/tmp/eaidk-feeder-XXXXXX";
     check(argc==3 && mkdtemp(temp));
     Path root=temp,bin=root/"usr/local/sbin/eaidk-trial-feed",unit=root/"etc/systemd/system/eaidk-ota-trial-feed.service";

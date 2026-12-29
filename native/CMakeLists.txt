@@ -88,6 +88,8 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   target_link_options(ota-feeder-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=linkat)
   add_test(NAME ota-feeder COMMAND ota-feeder-test $<TARGET_FILE:eaidk-trial-feed>
            "${CMAKE_CURRENT_SOURCE_DIR}/watchdog/eaidk-ota-trial-feed.service")
+  add_test(NAME ota-no-auth COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_no_auth.py"
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk>)
   target_link_libraries(ota-data PUBLIC raw)
   add_executable(ota-install-test tests/ota_install.cpp applets/ota/main.cpp applets/bootstate/main.cpp)
   target_link_libraries(ota-install-test PRIVATE ota-data)

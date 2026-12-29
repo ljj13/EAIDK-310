@@ -8,4 +8,5 @@ bool feeder_ready(const Path &root,const Systemctl &ctl);
 int deploy_feeder(const Path &root,const Systemctl &ctl);
 int install_feeder();
 bool feeder_control(std::string_view action);
+bool loaded_feeder(std::string_view properties);
 }

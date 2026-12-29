@@ -54,15 +54,34 @@ auto objects(const Path &root) {
     return files;
 }
 }
+bool loaded_feeder(std::string_view properties) {
+    // Empty properties are only guaranteed to be printed with --all.
+    unsigned seen=0;
+    while (!properties.empty()) {
+        auto end=properties.find('\n');
+        if (end==properties.npos) return false;
+        auto line=properties.substr(0,end);
+        properties.remove_prefix(end+1);
+        unsigned bit=0;
+        if (line=="FragmentPath=/etc/systemd/system/eaidk-ota-trial-feed.service") bit=1;
+        else if (line=="DropInPaths=") bit=2;
+        else if (line=="LoadState=loaded") bit=4;
+        else if (line=="NeedDaemonReload=no") bit=8;
+        else return false;
+        if (seen&bit) return false;
+        seen|=bit;
+    }
+    return seen==15;
+}
 bool feeder_control(std::string_view action) {
     std::vector<std::string> argv{"/usr/bin/systemctl",std::string(action)};
-    if (action=="show") argv.insert(argv.end(),{"--property=FragmentPath","--property=DropInPaths","--property=LoadState"});
+    if (action=="show") argv.insert(argv.end(),{"--all","--property=FragmentPath","--property=DropInPaths",
+                                                "--property=LoadState","--property=NeedDaemonReload"});
     if (action!="daemon-reload") argv.emplace_back(service);
     auto result=run(argv,std::chrono::seconds(15));
     if (!result.ok()) return false;
     if (action=="is-enabled") return result.out=="enabled\n";
-    if (action=="show") return result.out.contains("LoadState=loaded\n") && result.out.contains("DropInPaths=\n") &&
-        result.out.contains("FragmentPath=/etc/systemd/system/eaidk-ota-trial-feed.service\n");
+    if (action=="show") return loaded_feeder(result.out);
     return true;
 }
 bool feeder_ready(const Path &root,const Systemctl &ctl) {
