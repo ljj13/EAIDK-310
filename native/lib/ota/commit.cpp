@@ -99,6 +99,31 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
         if (!ready()) return 3;
         state["recovery_boot_id"]=epoch.boot;
         state["recovery_health"]=report;
+    } else if (retry && !fresh_health(verdict,epoch)) {
+        // Only elapsed time is renewable. Reject malformed evidence, a
+        // backwards clock or a different route even with a new token.
+        for (auto key:{"health_epoch","health_boottime"}) {
+            const auto &n=state.at(key);
+            if (!n.is_number_unsigned() || n.get<uint64_t>()>INT64_MAX) return 3;
+        }
+        Epoch issued{epoch.boot,state.at("health_epoch").get<int64_t>(),state.at("health_boottime").get<int64_t>()};
+        if (!fresh_health(verdict,issued) || epoch.wall<issued.wall || epoch.uptime<issued.uptime) return 3;
+        auto valid=[&]{
+            return !interrupted() && current_epoch().boot==epoch.boot &&
+                boot_route(verdict,trial,epoch.boot,live_checks().kernel,running_cmdline(),uuid)==Route::trial &&
+                (step==2 ? idle_platform(boot) : active_platform(boot)) &&
+                read_file(path,65536)==actual && authorized(opts,state,stable,true);
+        };
+        if (!valid()) return 3;
+        auto report=live_checks().probe(boot,id,1,0);
+        if (int rc=health_result(report)) return rc;
+        if (!valid()) return 3;
+        // Keep original evidence intact. A subsequent interrupted retry
+        // must probe again; this renewal lasts only for this invocation.
+        verdict["health_epoch"]=epoch.wall;
+        verdict["health_boottime"]=epoch.uptime;
+        state["recovery_boot_id"]=epoch.boot;
+        state["recovery_health"]=report;
     }
     auto gate=[&](const string &text,bool feeding) {
         auto now=current_epoch();

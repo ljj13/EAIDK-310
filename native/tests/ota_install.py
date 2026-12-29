@@ -152,6 +152,31 @@ with tempfile.TemporaryDirectory() as tmp:
             assert raw.read_bytes()==final and meta.read_bytes()==pending
             assert 'candidate committed' in run('commit')
             assert raw.read_bytes()==final and conf.read_bytes()==promoted and conf.stat().st_ino==stamp
+            # Same trial, exactly at expiry, promoted but neither copy cleared.
+            meta.write_bytes(pending)
+            raw.write_bytes(trial)
+            (boot/'reboot').unlink()
+            (boot/'cmdline').write_text(json.loads(initial)['candidate_identity']['parsed']['append'])
+            grant(stable)
+            (boot/'expired').touch()
+            run('commit',code=3)
+            grant(stable)
+            run('commit',code=3)
+            (boot/'active').touch()
+            (boot/'ping').touch()
+            run('commit',code=7)
+            (boot/'ping').unlink()
+            (boot/'before-write').touch()
+            run('commit',code=71)
+            (boot/'before-write').unlink()
+            (boot/'dmesg').touch()
+            run('commit',code=6)
+            (boot/'dmesg').unlink()
+            assert meta.read_bytes()==pending and raw.read_bytes()==trial
+            (boot/'after-write').unlink()
+            assert 'candidate committed' in run('commit')
+            assert json.loads(meta.read_text())['recovery_boot_id']=='next'
+            assert raw.read_bytes()==final and conf.read_bytes()==promoted and conf.stat().st_ino==stamp
             sys.exit(0)
         run(*health, cmd=native, code=3)
         run(*health, code=5)

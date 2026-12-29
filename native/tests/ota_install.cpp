@@ -46,6 +46,7 @@ bool idle_platform(const Path &boot) { return std::filesystem::exists(boot/"idle
 static Path fixture() {return image.parent_path();}
 Epoch current_epoch() {
     if (!image.empty() && std::filesystem::exists(fixture()/"reboot")) return {"normal",1700001000,45};
+    if (!image.empty() && std::filesystem::exists(fixture()/"expired")) return {"next",1700000900,1020};
     return {!image.empty() && std::filesystem::exists(fixture()/"cmdline")?"next":"fixture",1700000000,120};
 }
 std::string running_cmdline() {return read_file(fixture()/"cmdline");}
