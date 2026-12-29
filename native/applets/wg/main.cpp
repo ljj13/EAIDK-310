@@ -2,10 +2,17 @@
 #include <iostream>
 #include <csignal>
 #include <ctime>
+#include <optional>
 
 namespace eaidk {
 int wg(Args args) {
     require_root();
+    // Serialize before reading the role: never recover from stale configuration
+    // after uninstall. ExecStop firewall remove must still run during disable.
+    std::optional<Fd> management;
+    if (!args.empty() && (args.front()=="recover" || args.front()=="uninstall" ||
+        args.front()=="policy" || (args.front()=="firewall" && args.size()==2 && args[1]=="apply")))
+        management.emplace(lock("/run/eaidk-wg-management.lock"));
     auto role=read_file("/etc/eaidk-wg/role",32);
     if (role.ends_with('\n')) role.pop_back();
     bool board=role=="board";
@@ -19,6 +26,8 @@ int wg(Args args) {
     if (args.size()==1 && args.front()=="cert-status") return cert.status(std::cout);
     gateway::Monitor monitor{env,cert,[](const auto &cmd,auto timeout){return run(cmd,timeout);},
         [](const Path &path){return read_file(path,131072);}};
+    if (!args.empty() && args.front()=="uninstall")
+        return gateway::uninstall(monitor,args.subspan(1),"/",std::cout);
     if (args.size()==1 && args.front()=="recover") {
         if (!board) return gateway::server(monitor,"recover","/run/eaidk-wg",std::cout);
         return gateway::policy(monitor,"guard","/run/eaidk-wg","/usr/local/lib/eaidk-wg/nft-wg-policy.nft");
@@ -36,7 +45,7 @@ int wg(Args args) {
     if (args.size()==1 && args.front()=="diagnose") return monitor.diagnose(std::cout);
     if (!args.empty() && args.front()=="benchmark")
         return monitor.benchmark(args.subspan(1),std::cout,std::cerr);
-    std::cout<<"Usage: sudo eaidk-wg status | cert-status | diagnose | benchmark [up|down] | recover | firewall apply|remove | policy guard|apply|remove|rollback\n";
+    std::cout<<"Usage: sudo eaidk-wg status | cert-status | diagnose | benchmark [up|down] | recover | uninstall --yes | firewall apply|remove | policy guard|apply|remove|rollback\n";
     return args.size()==1 && (args.front()=="help" || args.front()=="--help" || args.front()=="-h") ? 0 : 2;
 }
 }
