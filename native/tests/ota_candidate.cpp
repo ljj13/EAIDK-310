@@ -21,7 +21,13 @@ int main(int argc,char **argv) {
         Path boot=argv[1];
         auto request=document(boot/"plan");
         auto c=candidate(boot,request,request.at("id"),request.at("hash"),request.at("uuid"),request.at("hang"));
-        if (std::string_view(argv[2])=="verify") c.verify();
+        auto action=std::string_view(argv[2]);
+        if (action.starts_with("promote:")) {
+            auto plan=promotion(c,read_file(boot/"original"));
+            fail=std::stoi(std::string(action.substr(8)));
+            plan.publish();
+            fail=0;
+        } else if (action=="verify") c.verify();
         else {
             fail=std::stoi(argv[2]);
             c.publish();

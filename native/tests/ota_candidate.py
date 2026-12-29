@@ -60,3 +60,55 @@ with tempfile.TemporaryDirectory() as tmp:
     (boot/'plan').write_text(json.dumps(plan))
     invoke(0, 1)
     assert not conf.exists()
+
+    old = ('# default is not a directive\ndefault stable\nlabel rescue\n LINUX /rescue/Image\n'
+           ' INITRD /rescue/uInitrd\n FDT /rescue/base.dtb\n APPEND root=/dev/other\n'
+           'label stable\n LINUX /Image-old\n INITRD /uInitrd-old\n FDT /old.dtb\n APPEND '+append+'\n')
+    original = boot/'original'
+    original.write_text(old)
+    stable.write_text(old)
+    plan['uuid'] = uuid
+    (boot/'plan').write_text(json.dumps(plan))
+    for field in ('LINUX', 'INITRD', 'FDT'):
+        path = boot/plan['extlinux_entry'][field][1:]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'payload')
+    invoke()
+    label = legacy['_promote_extlinux_default'](boot, release)
+    promoted = stable.read_bytes()
+    assert label == 'rockchip-kernel-'+release and b'eaidk_ota_' not in promoted
+    decoy = path.with_name('aaa-6.12.108-zramfix1.dtb')
+    decoy.write_bytes(b'decoy')
+    for step in (1, 2, 3, 4, -1, -2, -3, -4):
+        stable.write_text(old)
+        invoke('promote:'+str(step), 77 if step < 0 else 1)
+        assert stable.read_bytes() == (promoted if abs(step) == 4 else old.encode())
+        invoke('promote:0')
+        assert stable.read_bytes() == promoted
+        invoke('promote:0')
+        assert stable.read_bytes() == promoted
+    stable.write_text(old+'# concurrent edit\n')
+    invoke('promote:0', 1)
+    assert stable.read_text() == old+'# concurrent edit\n'
+    for bad in (old+'default stable\n', old+'label '+label+'\n', old.replace(uuid, uuid[:-1]+'2'),
+                old.replace(' INITRD /rescue/uInitrd\n', '')):
+        original.write_text(bad)
+        stable.write_text(bad)
+        invoke('promote:0', 1)
+        assert stable.read_text() == bad
+    mixed = old.replace('default stable', '  DeFaUlt\tstable')
+    original.write_text(mixed)
+    stable.write_text(mixed)
+    invoke('promote:0')
+    assert stable.read_bytes() == promoted.replace(b'default '+label.encode(), b'  DeFaUlt\t'+label.encode())
+    stable.write_text(old)
+    original.write_text(old)
+    path.unlink()
+    invoke('promote:0', 1)
+    assert stable.read_text() == old
+    path.write_bytes(b'payload')
+    plan['hang'] = True
+    (boot/'plan').write_text(json.dumps(plan))
+    identity = legacy['install_candidate_conf'](boot, release, digest, dtb, True)
+    invoke('promote:0', 1)
+    assert stable.read_text() == old

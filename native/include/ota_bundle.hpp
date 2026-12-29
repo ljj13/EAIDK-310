@@ -23,6 +23,14 @@ struct Candidate {
     void verify() const;
     void publish() const;
 };
+// Caller holds Store, verifies installed payload and authorizes the transition.
+// Persist the exact before image and expected after digest before publishing.
+struct Promotion {
+    Path path;
+    std::string before,after,label;
+    void publish() const;
+};
+Promotion promotion(const Candidate &trial,const std::string &original);
 Candidate candidate(const Path &boot,const json &plan,const std::string &id,const std::string &digest,
                     const std::string &running_uuid,bool hang);
 int bundle_query(Args args,bool machine);

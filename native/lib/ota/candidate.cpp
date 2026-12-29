@@ -1,5 +1,7 @@
 #include "ota_bundle.hpp"
 #include "boot_files.hpp"
+#include <fcntl.h>
+#include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -107,5 +109,71 @@ void Candidate::publish() const {
     }
     replace_file(path,text);
     verify();
+}
+
+Promotion promotion(const Candidate &trial,const string &original) {
+    trial.verify();
+    const auto &identity=trial.identity;
+    auto id=identity.at("release").get<string>();
+    auto label="rockchip-kernel-"+id;
+    const auto &parsed=identity.at("parsed");
+    auto menu=storage::parse_menu(original);
+    check(storage::kernel_id(id) && identity.at("stable_default")==menu.selected &&
+          parsed.at("label")==label+"-test" && parsed.at("linux")=="/Image-"+id &&
+          parsed.at("initrd")=="/uInitrd-"+id);
+    string base;
+    for (const auto &[name,fields]:menu.entries) {
+        check(name!=label && name!=label+"-test" && fields.size()==4);
+        if (name==menu.selected) base=fields.at("APPEND");
+    }
+    stable_uuid(base);
+    check(parsed.at("append")==base+" "+identity.at("marker").get<string>());
+    auto dtb=parsed.at("fdt").get<string>();
+    auto boot=trial.path.parent_path().parent_path();
+    for (const string &path:{"/Image-"+id,"/uInitrd-"+id,dtb}) {
+        auto file=storage::checked(boot,path.substr(1));
+        check(std::filesystem::is_regular_file(file) && std::filesystem::file_size(file)>0);
+    }
+    // Preserve existing labels, ordering, comments and directives verbatim.
+    // Do not guess the FDT from a glob: variants may share a version prefix.
+    string text=original;
+    size_t offset=0;
+    std::istringstream lines(original);
+    bool changed=false;
+    for (string line;std::getline(lines,line);offset+=line.size()+1) {
+        auto pos=line.find_first_not_of(" \t\r");
+        if (pos==line.npos) continue;
+        auto key=line.substr(pos,line.find_first_of(" \t",pos)-pos);
+        for (char &c:key) if (c>='a' && c<='z') c=static_cast<char>(c-32);
+        if (key!="DEFAULT") continue;
+        auto value=line.find_first_not_of(" \t",pos+key.size());
+        check(line.substr(value,menu.selected.size())==menu.selected);
+        text.replace(offset+value,menu.selected.size(),label);
+        changed=true;
+        break;
+    }
+    check(changed);
+    text.erase(text.find_last_not_of('\n')+1);
+    text+="\n\n\nlabel "+label+"\n    LINUX /Image-"+id+"\n    FDT "+dtb+
+          "\n    INITRD /uInitrd-"+id+"\n    APPEND "+base+"\n";
+    auto result=storage::parse_menu(text);
+    menu.entries.emplace_back(label,Settings{{"LINUX","/Image-"+id},{"FDT",dtb},{"INITRD","/uInitrd-"+id},{"APPEND",base}});
+    check(result.selected==label && result.entries==menu.entries);
+    return {storage::checked(boot,"extlinux/extlinux.conf"),original,text,label};
+}
+
+void Promotion::publish() const {
+    struct stat st{};
+    check(!interrupted() && !lstat(path.c_str(),&st) && S_ISREG(st.st_mode) &&
+          st.st_uid==geteuid() && st.st_nlink==1 && !(st.st_mode&0022));
+    auto current=read_file(path,65536);
+    if (current==before) replace_file(path,after);
+    else if (current==after) {
+        // A retry after rename may still owe the parent directory sync.
+        Fd parent(open(path.parent_path().c_str(),O_DIRECTORY|O_NOFOLLOW|O_RDONLY|O_CLOEXEC));
+        check(!fsync(parent.get()));
+    } else throw Conflict("stable menu diverged from promotion intent");
+    auto actual=read_file(path,65536);
+    check(actual==after && storage::parse_menu(actual).selected==label && !interrupted());
 }
 }
