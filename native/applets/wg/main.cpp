@@ -1,6 +1,7 @@
 #include "gateway.hpp"
 #include <iostream>
 #include <csignal>
+#include <ctime>
 
 namespace eaidk {
 int wg(Args args) {
@@ -18,10 +19,16 @@ int wg(Args args) {
     if (args.size()==1 && args.front()=="cert-status") return cert.status(std::cout);
     gateway::Monitor monitor{env,cert,[](const auto &cmd,auto timeout){return run(cmd,timeout);},
         [](const Path &path){return read_file(path,131072);}};
+    if (args.size()==1 && args.front()=="status") {
+        std::string digest;
+        try { digest=sha256("/usr/local/bin/wstunnel",128*1024*1024); }
+        catch (const std::exception &) { log_error("cannot hash wstunnel"); }
+        return monitor.status(std::cout,std::time(nullptr),digest);
+    }
     if (args.size()==1 && args.front()=="diagnose") return monitor.diagnose(std::cout);
     if (!args.empty() && args.front()=="benchmark")
         return monitor.benchmark(args.subspan(1),std::cout,std::cerr);
-    std::cout<<"Usage: sudo eaidk-wg cert-status | diagnose | benchmark [up|down]\n";
+    std::cout<<"Usage: sudo eaidk-wg status | cert-status | diagnose | benchmark [up|down]\n";
     return args.size()==1 && (args.front()=="help" || args.front()=="--help" || args.front()=="-h") ? 0 : 2;
 }
 }
