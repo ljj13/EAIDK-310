@@ -16,7 +16,12 @@ int wg(Args args) {
         "/etc/eaidk-wg/pki/issuer/ca.pem",env["WG_TLS_CERT"],board};
     std::signal(SIGPIPE,SIG_IGN);
     if (args.size()==1 && args.front()=="cert-status") return cert.status(std::cout);
-    std::cout<<"Usage: sudo eaidk-wg cert-status\n";
+    gateway::Monitor monitor{env,cert,[](const auto &cmd,auto timeout){return run(cmd,timeout);},
+        [](const Path &path){return read_file(path,131072);}};
+    if (args.size()==1 && args.front()=="diagnose") return monitor.diagnose(std::cout);
+    if (!args.empty() && args.front()=="benchmark")
+        return monitor.benchmark(args.subspan(1),std::cout,std::cerr);
+    std::cout<<"Usage: sudo eaidk-wg cert-status | diagnose | benchmark [up|down]\n";
     return args.size()==1 && (args.front()=="help" || args.front()=="--help" || args.front()=="-h") ? 0 : 2;
 }
 }
