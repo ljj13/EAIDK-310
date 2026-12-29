@@ -26,4 +26,6 @@ struct Candidate {
 Candidate candidate(const Path &boot,const json &plan,const std::string &id,const std::string &digest,
                     const std::string &running_uuid,bool hang);
 int bundle_query(Args args,bool machine);
+Fd install_disk(const Path &boot,const Path &modules,const std::string &append);
+int install_candidate(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,bool hang);
 }
