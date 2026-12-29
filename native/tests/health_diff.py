@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tools/eaidk-health'))
 scope = legacy['view_status'].__globals__
@@ -43,6 +44,28 @@ with tempfile.TemporaryDirectory() as tmp:
         scope[k] = str(root / k.lower())
     check('status')
     check('boot')
+    join = os.path.join
+    def isolated_join(base, *parts):
+        return join(str(root / 'lib') if base == '/lib' else base, *parts)
+    with patch('os.path.join', isolated_join):
+        check('usb')
+        platform_dir = root / 'sys/bus/platform/devices'
+        for name, driver in [('ff600000.usb','dwc3'),('xhci-hcd.0.auto','xhci-hcd')]:
+            (platform_dir/name).mkdir(parents=True)
+            (platform_dir/name/'driver').symlink_to('../../drivers/'+driver)
+        put('sys/bus/platform/devices/ff600000.usb/of_node/dr_mode','host\0')
+        put('sys/class/regulator/r0/name','vcc_host_5v')
+        bus = 'sys/bus/usb/devices/'
+        put(bus+'usb2/speed','5000')
+        put(bus+'usb2/2-0:1.0/usb2-port1/usb3_lpm_permit','u1_u2')
+        put(bus+'1-1/idVendor','05e3')
+        put(bus+'1-1/idProduct','0608')
+        check('usb')
+        put('lib/modules/test/kernel/drivers/usb/storage/uas.ko.zst','fixture')
+        (root/'sys/bus/usb/drivers/usb-storage').mkdir(parents=True)
+        put(bus+'1-2/idVendor','abcd')
+        put(bus+'1-2/speed','1.5')
+        check('usb')
     put('etc/hostname', 'lab')
     put('proc/sys/kernel/random/boot_id', 'test')
     put('proc/uptime', '90.36 20.1')

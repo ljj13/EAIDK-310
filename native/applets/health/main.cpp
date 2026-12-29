@@ -34,7 +34,7 @@ static void render(const Json &j, const string &pad = {}) {
 }
 int health(Args args) {
     for (auto arg : args) {
-        if (arg=="-h" || arg=="--help") { std::puts("Usage: eaidk-health {status,boot} [--json]"); return 0; }
+        if (arg=="-h" || arg=="--help") { std::puts("Usage: eaidk-health {status,boot,usb} [--json]"); return 0; }
         if (arg=="--version") { std::puts("eaidk-health 1.1.0"); return 0; }
     }
     auto opts = parse(args,{"--json"},{});

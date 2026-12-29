@@ -247,6 +247,78 @@ Json Source::boot() const {
     return {{"identity",identity()},{"timing",timing(*this)},{"previous_boot",previous(*this)},{"ota",ota(*this)},
             {"watchdog",{{"devices",devices},{"trial_feed",feed}}},{"failed_units",failed()},{"thermal",thermal()}};
 }
+static Json usb(const Source &src) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    auto controller = [&](const string &name, bool dual) {
+        auto path="/sys/bus/platform/devices/"+name;
+        bool present=fs::is_directory(src.prefix+path,ec);
+        Json info={{"present",present},{"driver",nullptr}};
+        if (present) {
+            auto link=fs::read_symlink(src.prefix+path+"/driver",ec);
+            if (!ec) info["driver"]=link.filename().string();
+        }
+        if (dual) {
+            auto mode=src.text(path+"/of_node/dr_mode");
+            std::erase(mode,'\0');
+            info["dr_mode"]=nullable(trim(mode));
+        }
+        return info;
+    };
+    auto xhci=controller("xhci-hcd.0.auto",false);
+    Json power={{"regulator","vcc_host_5v"},{"state",nullptr}};
+    for (auto &reg : src.entries("/sys/class/regulator","")) {
+        auto path="/sys/class/regulator/"+reg;
+        if (src.text(path+"/name")!="vcc_host_5v") continue;
+        auto state=src.text(path+"/state");
+        power["state"]=state.empty()?"enabled":state;
+        break;
+    }
+    auto hubs=Json::array(), devices=Json::array();
+    Json onboard={{"present",false},{"device",nullptr}};
+    bool fast=false;
+    for (auto &id : src.entries("/sys/bus/usb/devices","")) {
+        auto path="/sys/bus/usb/devices/"+id;
+        bool hub=id.starts_with("usb") && id.size()>3 && id.find_first_not_of("0123456789",3)==string::npos;
+        if (!hub && !fs::is_regular_file(src.prefix+path+"/idVendor",ec)) continue;
+        auto speed=src.text(path+"/speed");
+        auto mbps=speed.find_first_not_of("0123456789")==string::npos ? integer(speed) : Json(nullptr);
+        auto product=nullable(src.text(path+"/product"));
+        if (hub) {
+            fast |= mbps==5000;
+            Json info={{"name",id},{"speed_mbps",mbps},{"version",nullable(src.text(path+"/version"))},{"product",product}};
+            if (id=="usb2") {
+                info["usb3_lpm_permit"]=nullptr;
+                for (auto &child : src.entries(path,"")) {
+                    auto key=path+"/"+child+"/usb2-port1/usb3_lpm_permit";
+                    if (!fs::exists(src.prefix+key,ec)) continue;
+                    info["usb3_lpm_permit"]=nullable(src.text(key));
+                    break;
+                }
+            }
+            hubs.push_back(std::move(info));
+        } else {
+            auto vid=src.text(path+"/idVendor"), pid=src.text(path+"/idProduct");
+            Json info={{"dev",id},{"idVendor",nullable(vid)},{"idProduct",nullable(pid)},{"speed_mbps",mbps},{"product",product}};
+            if (vid=="05e3" && pid=="0608") onboard={{"present",true},{"device",info}};
+            else devices.push_back(std::move(info));
+        }
+    }
+    bool available=false;
+    for (auto &release : src.entries("/lib/modules","")) {
+        if (!src.entries("/lib/modules/"+release+"/kernel/drivers/usb/storage","uas.ko").empty()) {
+            available=true;
+            break;
+        }
+    }
+    auto drivers=src.prefix+"/sys/bus/usb/drivers/";
+    Json storage={{"usb_storage",fs::is_directory(drivers+"usb-storage",ec)},{"uas_module_available",available},
+                  {"uas_module_loaded",fs::is_directory(drivers+"uas",ec)}};
+    auto verdict=!fast || xhci["present"]!=true ? "XHCI_NOT_READY" :
+                 devices.empty() ? "READY_FOR_PHYSICAL_VALIDATION" : "DEVICE_ACTIVE";
+    return {{"xhci",xhci},{"dwc3",controller("ff600000.usb",true)},{"root_hubs",hubs},{"onboard_hub",onboard},
+            {"vbus_power",power},{"storage",storage},{"connected_devices",devices},{"verdict",verdict}};
+}
 Json Source::collect(std::string_view view) const {
     auto now=std::time(nullptr);
     std::tm t{};
@@ -255,6 +327,7 @@ Json Source::collect(std::string_view view) const {
     Json data={{"collected_at",buf}};
     if (view=="status") data.update(status());
     else if (view=="boot") data.update(boot());
+    else if (view=="usb") data.update(Json{{"identity",identity()},{"usb",usb(*this)}});
     else throw UsageError("unknown health view");
     return data;
 }
