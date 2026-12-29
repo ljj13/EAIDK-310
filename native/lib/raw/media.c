@@ -47,6 +47,11 @@ static bool identity(dev_t dev, off_t capacity) {
     return !close(dir) && ok;
 }
 
+bool raw_emmc_fd(int fd) {
+    struct stat st;
+    return !fstat(fd, &st) && S_ISBLK(st.st_mode) && identity(st.st_rdev, lseek(fd, 0, SEEK_END));
+}
+
 static bool marker(void) {
     int dir = open("/boot/eaidk-ota", O_DIRECTORY | O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (dir < 0) return false;

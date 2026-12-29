@@ -35,6 +35,8 @@ struct raw_request {
 // The OTA caller owns candidate/local authorization. Inspect returns RAW_OK
 // on complete reads; selection and pair.errors report damaged media separately.
 enum raw_error raw_execute(const struct raw_request *request, struct raw_snapshot *out);
+// Validate an already open whole eMMC device, never a regular image.
+bool raw_emmc_fd(int fd);
 enum raw_route { RAW_STABLE, RAW_CANDIDATE, RAW_ALTBOOT };
 struct raw_boot { unsigned attempted; bool stored; enum raw_route route; };
 // Model one successful firmware I/O cycle; mutate memory only.
