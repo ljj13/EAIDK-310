@@ -2,6 +2,7 @@
 #include "gateway.hpp"
 
 namespace eaidk::gateway {
+int policy(const Monitor &monitor,std::string_view action,const Path &dir,const Path &rules);
 // One timer invocation. Policy operations share guard.lock with manual actions.
 struct Guard {
     const Monitor &monitor;
