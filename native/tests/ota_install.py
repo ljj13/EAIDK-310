@@ -132,6 +132,26 @@ with tempfile.TemporaryDirectory() as tmp:
             assert done['state']=='COMMITTED' and done['commit_boot_id']==done['recovery_boot_id']=='normal'
             assert done['recovery_health']['remote_pass'] and done['recovery_health']['critical_pass']
             assert raw.read_bytes()==final and conf.read_bytes()==promoted and conf.stat().st_ino==stamp
+            # Power loss between A81 and B82. Only the stale B80 may change.
+            meta.write_bytes(pending)
+            partial = bytearray(final)
+            off = 0x7800*512
+            partial[off:off+512] = trial[off:off+512]
+            raw.write_bytes(partial)
+            grant(stable)
+            run('commit',code=3)
+            grant('rockchip-kernel-'+release)
+            (boot/'ping').touch()
+            run('commit',code=7)
+            (boot/'ping').unlink()
+            (boot/'before-write').touch()
+            run('commit',code=71)
+            assert raw.read_bytes()==partial and meta.read_bytes()==pending
+            (boot/'before-write').unlink()
+            run('commit',code=72)
+            assert raw.read_bytes()==final and meta.read_bytes()==pending
+            assert 'candidate committed' in run('commit')
+            assert raw.read_bytes()==final and conf.read_bytes()==promoted and conf.stat().st_ino==stamp
             sys.exit(0)
         run(*health, cmd=native, code=3)
         run(*health, code=5)

@@ -75,21 +75,24 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
     const auto trial=retry?restore(state.at("commit_intent").at("trial")):live;
     const auto &chain=verdict.at("arm_successors").at("trial_clear");
     auto step=position(trial,live,chain);
-    // A normal boot can only finish metadata. It must never enter the menu
-    // publication or RAW mutation path, even if the old trial was healthy.
+    // Normal boot may only finish metadata or clear a single stale copy
+    // behind an already committed authority. Never publish a menu here.
     const auto epoch=current_epoch();
     const bool normal=retry && state.at("health_boot_id")!=epoch.boot;
+    const auto id=state.at("release").get<string>();
+    auto ready=[&]{
+        auto cmd=running_cmdline();
+        if (cmd.ends_with('\n')) cmd.pop_back();
+        return !interrupted() && cmd==append && !cmd.contains("eaidk_ota_") &&
+            stable=="rockchip-kernel-"+id && live_checks().kernel==id && idle_platform(boot) &&
+            read_file(path,65536)==actual && current_epoch().boot==epoch.boot && authorized(opts,state,stable,true);
+    };
     if (normal) {
-        if (step!=2 || epoch.boot.empty() || state.at("health_boot_id").get<string>().empty() ||
-            state.at("health_trial")!=fingerprint(trial) || state.at("arm_successors").at("trial")!=fingerprint(trial)) return 5;
-        auto id=state.at("release").get<string>();
-        auto ready=[&]{
-            auto cmd=running_cmdline();
-            if (cmd.ends_with('\n')) cmd.pop_back();
-            return !interrupted() && cmd==append && !cmd.contains("eaidk_ota_") &&
-                stable=="rockchip-kernel-"+id && live_checks().kernel==id && idle_platform(boot) &&
-                read_file(path,65536)==actual && current_epoch().boot==epoch.boot && authorized(opts,state,stable,true);
-        };
+        const auto &authority=live.pair.records[live.pair.selected];
+        if (!step || authority.upgrade || authority.count || epoch.boot.empty() || epoch.boot==state.at("arm_boot_id").get<string>() ||
+            state.at("health_trial")!=fingerprint(trial) ||
+            boot_route(verdict,trial,state.at("health_boot_id").get<string>(),id,
+                       state.at("candidate_identity").at("parsed").at("append").get<string>(),uuid)!=Route::trial) return 5;
         if (!ready()) return 3;
         auto report=live_checks().probe(boot,id,1,0);
         if (int rc=health_result(report)) return rc;
@@ -99,8 +102,7 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
     }
     auto gate=[&](const string &text,bool feeding) {
         auto now=current_epoch();
-        if (normal) return !feeding && now.boot==epoch.boot && read_file(path,65536)==text &&
-            idle_platform(boot) && authorized(opts,state,stable,true) && !interrupted();
+        if (normal) return text==actual && ready();
         return !interrupted() && fresh_health(verdict,now) &&
             boot_route(verdict,trial,now.boot,live_checks().kernel,running_cmdline(),uuid)==Route::trial &&
             (!feeding || active_platform(boot)) && read_file(path,65536)==text &&
@@ -125,7 +127,7 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
         if (!gate(actual,step<2)) return 3;
         menu.publish();
     }
-    if (!normal && step<2) {
+    if (step<2) {
         files.trial.verify();
         if (!gate(menu.after,true)) return 3;
         raw_request request{"/dev/mmcblk2",RAW_CLEAR,true,true,nullptr,0};
