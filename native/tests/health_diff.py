@@ -46,6 +46,30 @@ with tempfile.TemporaryDirectory() as tmp:
     check('boot')
     check('storage')
     join = os.path.join
+    with patch.dict(os.environ, EAIDK_HEALTH_V6_PROBE='https://v6.invalid/', EAIDK_HEALTH_V4_PROBE='http://v4.invalid/'):
+        check('network')
+        put('sys/class/net/end0/speed','100')
+        put('sys/class/net/end0/duplex','full')
+        put('sys/class/net/end0/driver','Unknown!')
+        put('sys/class/net/end0/operstate','up')
+        put('etc/resolv.conf','# test\nnameserver  192.0.2.1\nnameserver 2001:db8::1')
+        responses.update({
+            'ip -br addr': (0,'lo UNKNOWN\nend0 UP 192.0.2.2/24 2001:db8::2/64\neth1 DOWN\n?'),
+            'ip route show default': (0,'default via 192.0.2.1 dev end0\n\n'),
+            'tailscale version': (0,'1.2.3\n  details'),
+            'tailscale status --json': (0,json.dumps(dict(BackendState='Running',Self=dict(Online=True,TailscaleIPs=['192.0.2.3']),
+                ControlHealth=dict(reachable=False),Health=['warning'],Peer={'a':dict(Online=True),'b':dict(Online=False)}))),
+            'nft list ruleset': (0,'table inet t {\n}\ntable ip t2 {\n}\n'),
+        })
+        for flag,url,rc in [('-6','https://v6.invalid/',0),('-4','http://v4.invalid/',28)]:
+            args=flag+' -s -o /dev/null -m 8 -w %{http_code} '
+            responses['curl '+args+url]=responses['curl -q -g '+args+'-- '+url]=(rc,'403')
+        proxy=' -s -o /dev/null -m 5 -x http://127.0.0.1:7890 -w %{http_code} https://www.google.com/generate_204'
+        responses['curl'+proxy]=responses['curl -q'+proxy]=(0,'204')
+        check('network')
+        responses['tailscale status --json']=(0,'{')
+        responses['nft list ruleset']=(1,'permission denied')
+        check('network')
     def isolated_join(base, *parts):
         return join(str(root / 'lib') if base == '/lib' else base, *parts)
     with patch('os.path.join', isolated_join):
