@@ -10,6 +10,8 @@ class Archive {
 public:
     Path root;
     std::string release, digest;
+    size_t members{};
+    bool sidecar_verified{};
     std::set<std::string> files;
     Archive(const Path &file,const Path &parent);
     Archive(const Archive &)=delete;

@@ -49,7 +49,7 @@ original = {image: (bytes(56)+b'ARMdLinux version '+release.encode()+b' ').ljust
             mod: b'\x7fELF\x02\x01'+bytes(10)+b'\x01\x00\xb7\x00vermagic='+release.encode()+b' SMP'}
 
 
-def check(expected='', changes=None, report=None, special=''):
+def fixture(parent, changes=None, report=None, special=''):
     data = {**original, **(changes or {})}
     info = dict(gate='PASS', deployment_enabled=True, kernel_release=release, module_files=1,
                 image_sha256=digest(data[image]), uinitrd_sha256=digest(data[ram]), dtb_sha256=digest(data[dtb]))
@@ -89,6 +89,11 @@ def check(expected='', changes=None, report=None, special=''):
             tar.addfile(entry, io.BytesIO(content))
     archive = parent/'fixture.tar.zst'
     archive.write_bytes(subprocess.check_output(['zstd', '-q', '-c'], input=buf.getvalue()))
+    return archive
+
+
+def check(expected='', changes=None, report=None, special=''):
+    archive = fixture(parent, changes, report, special)
     p = subprocess.run([*sys.argv[1:], archive, parent], capture_output=True, text=True, timeout=40)
     assert p.returncode == int(bool(expected)) and expected in p.stderr, (expected, p)
     if not expected:
@@ -96,8 +101,7 @@ def check(expected='', changes=None, report=None, special=''):
     assert list(parent.iterdir()) == [archive]
 
 
-with tempfile.TemporaryDirectory() as tmp:
-    parent = Path(tmp)
+def tests():
     check()
     for kind, msg in [('duplicate', 'member mismatch'), ('unlisted', 'coverage'), ('disabled', 'policy'),
                       ('digest', 'SHA256'), ('float', 'payload size'), ('key', 'duplicate metadata'),
@@ -121,3 +125,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for f in filter(None, os.getenv('EAIDK_ARCHIVES', '').split(':')):
         subprocess.run([*sys.argv[1:], f, parent], check=True, timeout=240)
         assert list(parent.iterdir()) == [parent/'fixture.tar.zst']
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        parent = Path(tmp)
+        tests()

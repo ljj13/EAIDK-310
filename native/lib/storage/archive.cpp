@@ -153,6 +153,7 @@ void Archive::extract(const Path &file) {
         check(dir?(!size && name.ends_with('/')):(type=='0' && size<=96*mib),"unsupported tar member");
         if (dir) name.pop_back();
         validate(name);
+        ++members;
         if (top.empty()) {
             check(dir && name.starts_with(prefix) && name.find('/')==name.npos,"invalid bundle root");
             release=name.substr(prefix.size());
@@ -175,6 +176,7 @@ void Archive::extract(const Path &file) {
     if (std::filesystem::symlink_status(sidecar).type()!=std::filesystem::file_type::not_found) {
         auto text=read_file(sidecar,4096);
         check(text.substr(0,text.find_first_of(" \t\r\n"))==digest,"bundle sidecar mismatch");
+        sidecar_verified=true;
     }
 }
 Archive::Archive(const Path &file,const Path &parent) {

@@ -75,6 +75,9 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   add_library(ota-data STATIC lib/ota/store.cpp)
   target_link_libraries(ota-data PUBLIC common)
   applet(ota)
+  target_sources(eaidk PRIVATE lib/ota/bundle.cpp)
+  add_test(NAME ota-bundle COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_bundle.py"
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk>)
   target_link_libraries(eaidk PRIVATE ota-data boot-files)
   add_test(NAME ota-query COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_query.py"
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk>)
