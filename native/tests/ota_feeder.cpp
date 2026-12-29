@@ -7,6 +7,7 @@
 
 static int at,step,fault;
 static std::string fake_device;
+static bool active_fixture;
 static bool inject() {
     if (!at || ++step!=at) return false;
     if (!fault) _exit(86);
@@ -19,7 +20,7 @@ int __wrap_lstat(const char *path,struct stat *st) {
     if (fake_device.empty() || fake_device!=path) return __real_lstat(path,st);
     *st={};
     st->st_mode=S_IFCHR|0600;
-    st->st_rdev=makedev(247,0);
+    st->st_rdev=active_fixture?makedev(1,3):makedev(247,0);
     return 0;
 }
 ssize_t __real_write(int,const void *,size_t);
@@ -102,6 +103,41 @@ int main(int argc,char **argv) {
         check(!watchdog_idle(root,ctl));
     }
     failure.clear();
+    // /dev/null stands in for the device (only stat; never opened).
+    active_fixture=true;
+    auto proc=root/"proc/42";
+    fs::create_directories(proc/"fd");
+    fs::create_symlink(bin,proc/"exe");
+    replace_file(sys/"state","active\n");
+    replace_file(sys/"timeout","28\n");
+    replace_file(sys/"dev","1:3\n");
+    std::string running="SubState=running\nResult=success\nActiveState=active\nMainPID=42\n";
+    auto snapshot=[&]{return running;};
+    auto active=[&]{return watchdog_active(root,ctl,snapshot);};
+    check(!active());
+    fs::create_symlink("/dev/null",proc/"fd/3");
+    check(active() && !watchdog_idle(root,ctl));
+    fs::create_symlink("/dev/null",proc/"fd/4");
+    check(!active());
+    fs::remove(proc/"fd/4");
+    unsigned calls=0;
+    check(!watchdog_active(root,ctl,[&]{return ++calls==1?running:idle;}));
+    for (auto bad:{idle,running+"MainPID=42\n",running.substr(0,running.size()-1),
+                   running+"Result=failed\n",std::string("ActiveState=active\n")})
+        check(!watchdog_active(root,ctl,[&]{return bad;}));
+    for (auto key:{"dev","identity","nowayout","state","timeout"}) {
+        auto saved=read_file(sys/key);
+        replace_file(sys/key,"0x0\n");
+        check(!active());
+        replace_file(sys/key,saved);
+    }
+    fs::remove(proc/"exe");
+    fs::create_symlink(unit,proc/"exe");
+    check(!active());
+    active_fixture=false;
+    replace_file(sys/"state","inactive\n");
+    replace_file(sys/"dev","247:0\n");
+    check(watchdog_idle(root,ctl));
     fs::remove(sys/"device/driver");
     fs::create_directory_symlink(driver.parent_path(),sys/"device/driver");
     check(!watchdog_idle(root,ctl));

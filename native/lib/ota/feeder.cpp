@@ -2,6 +2,7 @@
 #include "runtime.hpp"
 #include "feed_payload.hpp"
 #include <array>
+#include <charconv>
 #include <fcntl.h>
 #include <iostream>
 #include <sys/stat.h>
@@ -78,16 +79,60 @@ bool idle_feeder(std::string_view properties) {
     return exact_properties(properties,{"ActiveState=inactive","SubState=dead","MainPID=0","Result=success"});
 }
 
-// Pre-arm only. Opening a watchdog can start it: inspect metadata instead.
-bool watchdog_idle(const Path &root,const Systemctl &ctl) {
+// Opening a watchdog can start it: inspect metadata only, even via procfs.
+static bool watchdog_contract(const Path &root,const Systemctl &ctl,struct stat &node) {
     const auto sys=root/"sys/class/watchdog/watchdog0";
-    struct stat node{};
     if (lstat((root/"dev/watchdog0").c_str(),&node) || !S_ISCHR(node.st_mode)) return false;
     const auto id=std::to_string(major(node.st_rdev))+":"+std::to_string(minor(node.st_rdev))+"\n";
     return read_file(sys/"dev",64)==id && read_file(sys/"identity",128)=="Synopsys DesignWare Watchdog\n" &&
            std::filesystem::canonical(sys/"device/driver")==root/"sys/bus/platform/drivers/dw_wdt" &&
-           read_file(sys/"nowayout",32)=="0\n" && feeder_ready(root,ctl) && ctl("idle") &&
-           read_file(sys/"state",32)=="inactive\n";
+           read_file(sys/"nowayout",32)=="0\n" && feeder_ready(root,ctl);
+}
+bool watchdog_idle(const Path &root,const Systemctl &ctl) {
+    struct stat node{};
+    return watchdog_contract(root,ctl,node) && ctl("idle") &&
+           read_file(root/"sys/class/watchdog/watchdog0/state",32)=="inactive\n";
+}
+std::string feeder_snapshot() {
+    auto result=run({"/usr/bin/systemctl","show","--all","--property=ActiveState","--property=SubState",
+                     "--property=MainPID","--property=Result",service},std::chrono::seconds(5));
+    return result.ok()?result.out:"";
+}
+static int positive(std::string_view s) {
+    int value=0;
+    if (s.empty() || s.front()=='0') return 0;
+    auto end=s.data()+s.size();
+    auto [ptr,err]=std::from_chars(s.data(),end,value);
+    return ptr==end && err==std::errc{} && value>0 ? value : 0;
+}
+bool watchdog_active(const Path &root,const Systemctl &ctl,const ServiceSnapshot &snapshot) try {
+    struct stat node{};
+    if (!watchdog_contract(root,ctl,node)) return false;
+    auto before=snapshot();
+    constexpr std::string_view key="MainPID=";
+    auto at=before.find(key);
+    if (at==before.npos) return false;
+    at+=key.size();
+    auto pid=before.substr(at,before.find('\n',at)-at);
+    if (positive(pid)<=1 || !exact_properties(before,{"ActiveState=active","SubState=running","Result=success","MainPID="+pid}))
+        return false;
+    const auto sys=root/"sys/class/watchdog/watchdog0";
+    auto timeout=read_file(sys/"timeout",32);
+    if (!timeout.ends_with('\n') || !positive(std::string_view(timeout).substr(0,timeout.size()-1)) ||
+        read_file(sys/"state",32)!="active\n") return false;
+    const auto proc=root/"proc"/pid;
+    auto same=[&]{return std::filesystem::equivalent(proc/"exe",root/"usr/local/sbin/eaidk-trial-feed");};
+    if (!same()) return false;
+    unsigned seen=0,owners=0;
+    for (const auto &fd:std::filesystem::directory_iterator(proc/"fd")) {
+        if (++seen>128) return false;
+        struct stat current{};
+        if (stat(fd.path().c_str(),&current)) return false;
+        if (S_ISCHR(current.st_mode) && current.st_rdev==node.st_rdev) ++owners;
+    }
+    return owners==1 && same() && before==snapshot() && read_file(sys/"state",32)=="active\n";
+} catch (const std::exception &) {
+    return false;
 }
 bool feeder_control(std::string_view action) {
     std::vector<std::string> argv{"/usr/bin/systemctl",std::string(action)};
