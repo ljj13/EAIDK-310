@@ -13,4 +13,10 @@ struct Volumes {
     void detach() const;
 };
 Volumes partitions(int disk);
+struct Restore {
+    bool idb;
+    std::string image;
+    static Restore load(Args args);
+    void apply(int fd) const;
+};
 }

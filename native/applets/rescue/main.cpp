@@ -3,10 +3,21 @@
 namespace eaidk {
 int bootstate(Args);
 int rescue(Args args) {
+    if (!args.empty() && args.front()=="uboot-restore") {
+        require_root();
+        auto image=recovery::Restore::load(args.subspan(1));
+        auto disk=recovery::emmc(true);
+        recovery::check_gpt(disk.get());
+        image.apply(disk.get());
+        std::cout<<"UBOOT_RESTORE=VERIFIED\n";
+        return 0;
+    }
     if (args.size()!=1) throw UsageError("expected one rescue command");
     auto op=args.front();
     if (op=="--help" || op=="-h") {
         std::cout<<"Usage: eaidk-rescue gpt | bootstate | fsck | mount-root | umount-root\n"
+                    "       eaidk-rescue uboot-restore FILE --window {idbloader|uboot} --yes\n"
+                    "Only pinned P10 images; type RESTORE to confirm.\n"
                     "fsck: interactive repairs on a terminal; otherwise read-only.\n";
         return 0;
     }
