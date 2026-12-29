@@ -27,6 +27,9 @@ Candidate candidate(const Path &boot,const json &plan,const std::string &id,cons
                     const std::string &running_uuid,bool hang);
 int bundle_query(Args args,bool machine);
 Fd install_disk(const Path &boot,const Path &modules,const std::string &append);
+int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &modules);
+bool arm_platform(const Settings &opts,const Path &dir,const Path &boot,const Path &modules);
+bool idle_platform(const Path &boot);
 int install_candidate(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,bool hang);
 // Read-only file contract. Caller holds Store and separately verifies mount, RAW, watchdog and authorization.
 Candidate verify_installed(const Path &dir,const Path &boot,const Path &modules,const json &state,

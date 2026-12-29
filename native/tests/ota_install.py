@@ -109,6 +109,50 @@ with tempfile.TemporaryDirectory() as tmp:
         contract(False)
         meta.write_text(json.dumps(data))
         contract(True)
+    if 'EAIDK_INSTALL_FIXTURE' not in os.environ:
+        run('try', code=3)
+        (boot/'idle').touch()
+        run('arm', cmd=native, code=3)
+        candidate.unlink()
+        run('arm', code=3)
+        candidate.write_text(text)
+        flag = root/'allow-boot-mutation'
+        flag.unlink()
+        run('arm', code=3)
+        flag.touch()
+        assert raw.read_bytes() == original and json.loads(meta.read_text())['state'] == 'STAGED'
+        (boot/'before-write').touch()
+        run('arm', code=71)
+        (boot/'before-write').unlink()
+        assert raw.read_bytes() == original and json.loads(meta.read_text())['state'] == 'ARMING'
+        run(install, code=5)
+        (boot/'after-write').touch()
+        run('try', code=72)
+        (boot/'after-write').unlink()
+        armed = raw.read_bytes()
+        offset = 0x6400*512
+        assert armed[:offset] == original[:offset] and armed[offset+512:] == original[offset+512:]
+        assert int.from_bytes(armed[offset+12:offset+16], 'little') == 79
+        assert json.loads(meta.read_text())['state'] == 'ARMING'
+        intent = meta.read_bytes()
+        stale = json.loads(intent)
+        stale['arm_after'] = '0'*64
+        meta.write_text(json.dumps(stale))
+        run('try', code=5)
+        assert raw.read_bytes() == armed
+        meta.write_bytes(intent)
+        flag.unlink()
+        run('try', code=3)
+        flag.touch()
+        assert 'candidate armed' in run('arm')
+        saved = meta.read_bytes()
+        assert json.loads(saved)['state'] == 'ARMED'
+        assert 'already armed' in run('try')
+        assert raw.read_bytes() == armed and meta.read_bytes() == saved
+        raw.write_bytes(original)
+        run('arm', code=5)
+        assert raw.read_bytes() == original
+        meta.write_text(json.dumps(data))
     (modules/release/'modules.dep').unlink()
     before = meta.read_bytes()
     run(install, code=1)

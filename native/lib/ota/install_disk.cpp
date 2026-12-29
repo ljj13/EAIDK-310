@@ -1,10 +1,18 @@
 #include "ota_bundle.hpp"
+#include "ota_feeder.hpp"
 #include "boot_files.hpp"
 #include "raw.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 
 namespace eaidk::update {
+bool arm_platform(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) {
+    require_root();
+    return dir=="/var/lib/eaidk-ota" && boot=="/boot" && modules=="/lib/modules" &&
+        (!opts.contains("--config-dir") || opts.at("--config-dir")=="/etc/eaidk-ota") &&
+        (!opts.contains("--run-dir") || opts.at("--run-dir")=="/run/eaidk-ota");
+}
+bool idle_platform(const Path &) { return watchdog_idle("/",feeder_control); }
 Fd install_disk(const Path &boot,const Path &modules,const std::string &append) {
     require_root();
     auto on=[](const Path &dir,const char *device) {

@@ -6,7 +6,23 @@
 #include <unistd.h>
 
 namespace eaidk { int ota(Args); }
+static eaidk::Path image;
+extern "C" raw_error __real_raw_execute_if(const raw_request *,const raw_snapshot *,raw_snapshot *);
+extern "C" raw_error __wrap_raw_execute_if(const raw_request *r,const raw_snapshot *expected,raw_snapshot *out) {
+    auto request=*r;
+    request.device=false;
+    request.path=image.c_str();
+    if (std::filesystem::exists(image.parent_path()/"before-write")) _exit(71);
+    auto rc=__real_raw_execute_if(&request,expected,out);
+    if (!rc && std::filesystem::exists(image.parent_path()/"after-write")) _exit(72);
+    return rc;
+}
 namespace eaidk::update {
+bool arm_platform(const Settings &,const Path &,const Path &boot,const Path &) {
+    image=boot/"raw";
+    return std::filesystem::is_regular_file(image);
+}
+bool idle_platform(const Path &boot) { return std::filesystem::exists(boot/"idle"); }
 Epoch current_epoch() { return {"fixture",1700000000,120}; }
 std::string physical_console() { return "/dev/ttyS2"; }
 Fd install_disk(const Path &boot,const Path &,const std::string &append) {
