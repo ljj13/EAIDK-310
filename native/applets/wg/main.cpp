@@ -19,6 +19,12 @@ int wg(Args args) {
     if (args.size()==1 && args.front()=="cert-status") return cert.status(std::cout);
     gateway::Monitor monitor{env,cert,[](const auto &cmd,auto timeout){return run(cmd,timeout);},
         [](const Path &path){return read_file(path,131072);}};
+    if (args.size()==1 && args.front()=="recover") {
+        if (!board) return gateway::server(monitor,"recover","/run/eaidk-wg",std::cout);
+        return gateway::policy(monitor,"guard","/run/eaidk-wg","/usr/local/lib/eaidk-wg/nft-wg-policy.nft");
+    }
+    if (args.size()==2 && args.front()=="firewall" && args[1]!="recover")
+        return gateway::server(monitor,args[1],"/run/eaidk-wg",std::cout);
     if (args.size()==2 && args.front()=="policy")
         return gateway::policy(monitor,args[1],"/run/eaidk-wg","/usr/local/lib/eaidk-wg/nft-wg-policy.nft");
     if (args.size()==1 && args.front()=="status") {
@@ -30,7 +36,7 @@ int wg(Args args) {
     if (args.size()==1 && args.front()=="diagnose") return monitor.diagnose(std::cout);
     if (!args.empty() && args.front()=="benchmark")
         return monitor.benchmark(args.subspan(1),std::cout,std::cerr);
-    std::cout<<"Usage: sudo eaidk-wg status | cert-status | diagnose | benchmark [up|down] | policy guard|apply|remove|rollback\n";
+    std::cout<<"Usage: sudo eaidk-wg status | cert-status | diagnose | benchmark [up|down] | recover | firewall apply|remove | policy guard|apply|remove|rollback\n";
     return args.size()==1 && (args.front()=="help" || args.front()=="--help" || args.front()=="-h") ? 0 : 2;
 }
 }
