@@ -11,6 +11,8 @@ struct Volumes {
     Path root,boot,target;
     int fsck() const;
     int audit(int status_disk=-1) const;
+    void install(Args args) const;
+    bool prepare_write() const;
     void attach(bool readonly) const;
     void detach() const;
 };

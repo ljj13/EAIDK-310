@@ -4,6 +4,13 @@
 namespace eaidk {
 int bootstate(Args);
 int rescue(Args args) {
+    if (!args.empty() && args.front()=="kernel-install") {
+        require_root();
+        auto disk=recovery::emmc(false);
+        if (flock(disk.get(),LOCK_EX|LOCK_NB)) throw std::runtime_error("eMMC busy");
+        recovery::partitions(disk.get()).install(args.subspan(1));
+        return 0;
+    }
     if (!args.empty() && args.front()=="uboot-restore") {
         require_root();
         auto image=recovery::Restore::load(args.subspan(1));
@@ -17,6 +24,7 @@ int rescue(Args args) {
     auto op=args.empty()?std::string_view("status"):args.front();
     if (op=="--help" || op=="-h") {
         std::cout<<"Usage: eaidk-rescue [status] | gpt | bootstate | fsck | mount-root | umount-root | extlinux-check\n"
+                    "       eaidk-rescue kernel-install BUNDLE.tar.zst [--yes]\n"
                     "       eaidk-rescue uboot-restore FILE --window {idbloader|uboot} --yes\n"
                     "Only pinned P10 images; type RESTORE to confirm.\n"
                     "fsck: interactive repairs on a terminal; otherwise read-only.\n";

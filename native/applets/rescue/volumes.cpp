@@ -146,6 +146,20 @@ void Volumes::attach(bool readonly) const {
         throw;
     }
 }
+bool Volumes::prepare_write() const {
+    auto before=inspect(*this);
+    if (!before.root) attach(false);
+    try {
+        safe_dir(target.parent_path());
+        safe_dir(target);
+        safe_dir(target/"boot");
+        check(inspect(*this).boot,"both ext4 mounts required");
+    } catch (...) {
+        if (!before.root) detach();
+        throw;
+    }
+    return !before.root;
+}
 int Volumes::audit(int status_disk) const {
     auto before=inspect(*this);
     auto child=target/"boot";

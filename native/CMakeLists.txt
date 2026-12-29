@@ -44,12 +44,14 @@ target_link_libraries(offline-test PRIVATE boot-files)
 add_test(NAME offline-menu COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/offline.py"
          ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:offline-test>)
 target_link_libraries(boot-files PUBLIC common)
+# Compare two live statvfs snapshots without parallel archive extraction.
+set_tests_properties(offline-menu PROPERTIES RUN_SERIAL TRUE)
 target_link_libraries(rescue-data PUBLIC boot-files)
 add_executable(modules-test tests/modules.cpp)
 target_link_libraries(modules-test PRIVATE boot-files)
 add_test(NAME module-index COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/modules.py"
          ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:modules-test>)
-target_sources(rescue-data PRIVATE applets/rescue/restore.cpp applets/rescue/status.cpp)
+target_sources(rescue-data PRIVATE applets/rescue/restore.cpp applets/rescue/status.cpp applets/rescue/install.cpp)
 add_executable(rescue-status-test tests/rescue_status.cpp)
 target_link_libraries(rescue-status-test PRIVATE rescue-data)
 add_test(NAME rescue-status COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/rescue_status.py"
@@ -68,6 +70,7 @@ add_test(NAME rescue-disk COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DI
 add_test(NAME rescue-help COMMAND eaidk rescue --help)
 add_executable(rescue-volumes-test tests/rescue_volumes.cpp)
 target_link_libraries(rescue-volumes-test PRIVATE rescue-data)
+target_link_options(rescue-volumes-test PRIVATE -Wl,--wrap=renameat2)
 if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   applet(wg)
   add_library(wg-data STATIC applets/wg/tls.cpp applets/wg/probes.cpp applets/wg/status.cpp applets/wg/guard.cpp)
