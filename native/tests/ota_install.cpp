@@ -73,6 +73,16 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 Fd trial_disk(const Path &boot,const Path &modules,const std::string &append) {return install_disk(boot,modules,append);}
 }
 int main(int argc,char **argv) try {
+    if (argc==7 && std::string_view(argv[1])=="promotion") {
+        using namespace eaidk::update;
+        Store store(argv[2]);
+        auto state=store.read();
+        if (std::string_view(argv[6])=="retry") state["state"]="COMMITTING";
+        auto files=commit_files(argv[2],argv[3],argv[4],state,"10000000-0000-4000-8000-000000000001",
+                                eaidk::read_file(argv[5],65536));
+        std::cout<<json{{"after",files.menu.after},{"digest",files.files_digest}}.dump();
+        return 0;
+    }
     if (argc==3 && std::string_view(argv[1])=="fresh") {
         using namespace eaidk::update;
         const auto state=document(argv[2]);

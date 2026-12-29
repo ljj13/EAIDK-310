@@ -57,9 +57,10 @@ string stable_uuid(const string &args) {
     return uuid;
 }
 
-json install_plan(const Path &boot,const Path &modules,const Path &root,const string &id,const storage::Payload &payload) {
+json install_plan(const Path &boot,const Path &modules,const Path &root,const string &id,const storage::Payload &payload,
+                  const string *prior_menu) {
     Volume b(boot),m(modules);
-    auto menu=storage::parse_menu(read_file(storage::checked(boot,"extlinux/extlinux.conf"),65536));
+    auto menu=storage::parse_menu(prior_menu?*prior_menu:read_file(storage::checked(boot,"extlinux/extlinux.conf"),65536));
     string label="rockchip-kernel-"+id,append;
     auto labels=json::array();
     for (auto &[name,fields]:menu.entries) {

@@ -59,8 +59,8 @@ void Candidate::verify() const {
     check(parsed.at("linux")==fields.at("LINUX") && parsed.at("initrd")==fields.at("INITRD") &&
           parsed.at("fdt")==fields.at("FDT") && parsed.at("append")==fields.at("APPEND"));
 }
-Candidate verify_installed(const Path &dir,const Path &boot,const Path &modules,const json &state,
-                           const string &running_uuid) {
+static Candidate checked_install(const Path &dir,const Path &boot,const Path &modules,const json &state,
+                                 const string &running_uuid,const string *prior_menu) {
     const auto id=state.at("release").get<string>();
     const auto digest=state.at("bundle_sha256").get<string>();
     const auto &record=state.at("installed");
@@ -76,7 +76,7 @@ Candidate verify_installed(const Path &dir,const Path &boot,const Path &modules,
     };
     trusted_menu(menu);
     const auto original=read_file(menu,65536);
-    const auto plan=install_plan(boot,modules,root,id,payload);
+    const auto plan=install_plan(boot,modules,root,id,payload,prior_menu);
     auto conf=candidate(boot,plan,id,digest,running_uuid,false);
     if (identity!=conf.identity) conf=candidate(boot,plan,id,digest,running_uuid,true);
     check(identity==conf.identity && record.at(conf.path.string())==conf.identity.at("conf_sha256"));
@@ -96,6 +96,39 @@ Candidate verify_installed(const Path &dir,const Path &boot,const Path &modules,
     check(!interrupted() && read_file(menu,65536)==original);
     conf.verify();
     return conf;
+}
+Candidate verify_installed(const Path &dir,const Path &boot,const Path &modules,const json &state,
+                           const string &running_uuid) {
+    return checked_install(dir,boot,modules,state,running_uuid,nullptr);
+}
+
+// Reconstruct the exact candidate from the pre-promotion menu without ever
+// restoring it to disk. The live menu must still be one of two exact images.
+CommitFiles commit_files(const Path &dir,const Path &boot,const Path &modules,const json &state,
+                         const string &running_uuid,const string &before) {
+    check(state.at("state")=="HEALTHY" || state.at("state")=="COMMITTING");
+    auto staged=state;
+    staged["state"]="STAGED";
+    auto trial=checked_install(dir,boot,modules,staged,running_uuid,&before);
+    check(trial.identity==state.at("arm_candidate"));
+    auto menu=promotion(trial,before);
+    auto actual=read_file(menu.path,65536);
+    check(actual==before || (state.at("state")=="COMMITTING" && actual==menu.after));
+    auto graph=storage::inventory(boot,modules);
+    auto old=storage::parse_menu(before);
+    string last;
+    for (const auto &[name,fields]:old.entries) {
+        auto image=fields.at("LINUX");
+        if (image.starts_with("/Image-") && name=="rockchip-kernel-"+image.substr(7)) last=name;
+    }
+    check(last==old.selected && read_file(menu.path,65536)==actual && !interrupted());
+    trial.verify();
+    // The candidate menu references all three promoted files even before
+    // DEFAULT flips, so these maps must be invariant across the rename.
+    auto evidence=json::array({graph.at("boot_sha256"),graph.at("module_counts")}).dump();
+    Sha256 hash;
+    hash.update(evidence.data(),evidence.size());
+    return {std::move(trial),std::move(menu),hash.finish()};
 }
 void Candidate::publish() const {
     auto menu=storage::parse_menu(read_file(path.parent_path()/"extlinux.conf",65536));

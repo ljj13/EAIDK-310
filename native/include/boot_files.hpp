@@ -9,6 +9,7 @@ struct Menu {
 Menu parse_menu(std::string_view text);
 bool kernel_id(std::string_view name);
 nlohmann::json offline(const Path &root);
+nlohmann::json inventory(const Path &boot,const Path &modules);
 Path checked(const Path &root,std::string_view name);
 size_t audit_modules(const Path &tree);
 }

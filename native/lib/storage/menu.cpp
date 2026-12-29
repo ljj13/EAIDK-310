@@ -53,13 +53,17 @@ bool kernel_id(std::string_view name) {
 }
 
 json offline(const Path &root) {
-    auto boot=checked(root,"boot"),dir=checked(boot,"extlinux");
+    auto boot=checked(root,"boot");
     auto lib=root/"lib";
     if (fs::is_symlink(lib)) {
         ensure(fs::read_symlink(lib)=="usr/lib","unsafe merged usr");
         lib=checked(root,"usr/lib");
     }
-    auto modules=checked(lib,"modules");
+    return inventory(boot,checked(lib,"modules"));
+}
+
+json inventory(const Path &boot,const Path &modules) {
+    auto dir=checked(boot,"extlinux");
     std::set<std::string> menus{"extlinux.conf"},installed;
     size_t visited=0;
     for (auto &item:fs::directory_iterator(dir)) {

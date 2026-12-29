@@ -63,6 +63,23 @@ with tempfile.TemporaryDirectory() as tmp:
 
     if routes:
         from ota_routes import exercise
+        old = stable.removeprefix('rockchip-kernel-')
+        rescue = '6.12.108-eaidk310-zramfix1'
+        rescue_dir = boot/'rescue'/rescue
+        rescue_dir.mkdir(parents=True)
+        for item in (rescue_dir/'Image',rescue_dir/'uInitrd',rescue_dir/'board.dtb',
+                     boot/f'Image-{old}',boot/f'uInitrd-{old}',boot/'old.dtb'):
+            item.write_bytes(b'fixture')
+        for identity in (old,rescue):
+            tree = modules/identity
+            tree.mkdir()
+            (tree/'a.ko').write_bytes(b'module')
+            (tree/'modules.dep').write_text('a.ko:\n')
+        menu = (f'DEFAULT {stable}\nLABEL rescue\n LINUX /rescue/{rescue}/Image\n'
+                f' INITRD /rescue/{rescue}/uInitrd\n FDT /rescue/{rescue}/board.dtb\n APPEND root=UUID={uuid}\n'
+                f'LABEL {stable}\n LINUX /Image-{old}\n INITRD /uInitrd-{old}\n FDT /old.dtb\n'
+                f' APPEND root=UUID={uuid} rootwait\n')
+        conf.write_text(menu)
         run(install)
         (boot/'idle').touch()
         (boot/'after-write').touch()
@@ -123,6 +140,35 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(run(*health))['critical_pass']
             assert not (state/'.metadata-intent').exists() and json.loads(meta.read_text())['state'] == 'HEALTHY'
         assert raw.read_bytes() == trial and conf.read_text() == menu
+        saved = root/'before'
+        saved.write_text(menu)
+        snapshot = meta.read_bytes()
+
+        def review(mode='retry', ok=True):
+            before = conf.read_bytes()
+            p = subprocess.run([*test,'promotion',state,boot,modules,saved,mode],capture_output=True,timeout=30)
+            assert p.returncode == (0 if ok else 1), (p.stdout,p.stderr)
+            assert conf.read_bytes() == before and meta.read_bytes() == snapshot
+            if ok:
+                return json.loads(p.stdout)
+
+        verified = review('initial')
+        assert review() == verified
+        conf.write_text(verified['after'])
+        review('initial',False)
+        assert review() == verified
+        for target in (rescue_dir/'Image', modules/old/'a.ko', boot/'old.dtb', modules/release/'modules.dep'):
+            contents = target.read_bytes()
+            target.unlink()
+            review(ok=False)
+            target.write_bytes(contents)
+        (boot/'old.dtb').write_bytes(b'changed')
+        assert review()['digest'] != verified['digest']
+        (boot/'old.dtb').write_bytes(b'fixture')
+        conf.write_text(verified['after']+'# drift\n')
+        review(ok=False)
+        conf.write_text(menu)
+        assert review() == verified and raw.read_bytes() == trial
         sys.exit(0)
 
     def contract(ok, running=uuid):

@@ -12,7 +12,8 @@ std::string install_modules(const Path &modules,const Path &root,const storage::
                             const std::string &id,const std::string &digest,bool verify_only=false);
 struct Conflict : std::runtime_error { using std::runtime_error::runtime_error; };
 json install_boot(const Path &boot,const Path &root,const storage::Payload &payload,bool verify_only=false);
-json install_plan(const Path &boot,const Path &modules,const Path &root,const std::string &id,const storage::Payload &payload);
+json install_plan(const Path &boot,const Path &modules,const Path &root,const std::string &id,const storage::Payload &payload,
+                  const std::string *prior_menu=nullptr);
 int plan_query(const Path &dir,const Path &boot,const Path &modules,const std::string &id,bool machine);
 std::string stable_uuid(const std::string &args);
 std::string mounted_uuid(const std::string &append);
@@ -31,6 +32,9 @@ struct Promotion {
     void publish() const;
 };
 Promotion promotion(const Candidate &trial,const std::string &original);
+struct CommitFiles { Candidate trial; Promotion menu; std::string files_digest; };
+CommitFiles commit_files(const Path &dir,const Path &boot,const Path &modules,const json &state,
+                         const std::string &running_uuid,const std::string &before);
 Candidate candidate(const Path &boot,const json &plan,const std::string &id,const std::string &digest,
                     const std::string &running_uuid,bool hang);
 int bundle_query(Args args,bool machine);
