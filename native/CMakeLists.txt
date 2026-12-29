@@ -76,6 +76,18 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   target_sources(ota-data PRIVATE lib/ota/auth.cpp lib/ota/console.cpp)
   target_sources(ota-data PRIVATE lib/ota/candidate.cpp)
   target_sources(ota-data PRIVATE lib/ota/install.cpp lib/ota/install_disk.cpp)
+  add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/feed_payload.hpp"
+    COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/cmake/feed_payload.py"
+            $<TARGET_FILE:eaidk-trial-feed> "${CMAKE_CURRENT_SOURCE_DIR}/watchdog/eaidk-ota-trial-feed.service"
+            "${CMAKE_BINARY_DIR}/feed_payload.hpp"
+    DEPENDS eaidk-trial-feed cmake/feed_payload.py watchdog/eaidk-ota-trial-feed.service VERBATIM)
+  target_include_directories(ota-data PRIVATE "${CMAKE_BINARY_DIR}")
+  target_sources(ota-data PRIVATE lib/ota/feeder.cpp "${CMAKE_BINARY_DIR}/feed_payload.hpp")
+  add_executable(ota-feeder-test tests/ota_feeder.cpp)
+  target_link_libraries(ota-feeder-test PRIVATE ota-data)
+  target_link_options(ota-feeder-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=linkat)
+  add_test(NAME ota-feeder COMMAND ota-feeder-test $<TARGET_FILE:eaidk-trial-feed>
+           "${CMAKE_CURRENT_SOURCE_DIR}/watchdog/eaidk-ota-trial-feed.service")
   target_link_libraries(ota-data PUBLIC raw)
   add_executable(ota-install-test tests/ota_install.cpp applets/ota/main.cpp applets/bootstate/main.cpp)
   target_link_libraries(ota-install-test PRIVATE ota-data)

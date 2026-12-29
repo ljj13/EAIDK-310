@@ -1,0 +1,89 @@
+#include "ota_feeder.hpp"
+#include "runtime.hpp"
+#include "feed_payload.hpp"
+#include <array>
+#include <fcntl.h>
+#include <iostream>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace eaidk::update {
+namespace {
+constexpr auto service="eaidk-ota-trial-feed.service";
+struct Object {
+    Path path;
+    std::string_view bytes;
+    mode_t mode;
+    bool matches() const {
+        struct stat st{};
+        return !lstat(path.c_str(),&st) && S_ISREG(st.st_mode) && st.st_nlink==1 && st.st_uid==geteuid() &&
+               (st.st_mode&07777)==mode && st.st_size==static_cast<off_t>(bytes.size()) && read_file(path,bytes.size())==bytes;
+    }
+    void publish() const {
+        auto dir=path.parent_path();
+        Fd parent(open(dir.c_str(),O_RDONLY|O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW));
+        if (!matches()) {
+            Fd fd(open(dir.c_str(),O_TMPFILE|O_WRONLY|O_CLOEXEC|O_NOFOLLOW,0600));
+            auto data=bytes;
+            while (!data.empty()) {
+                auto n=write(fd.get(),data.data(),data.size());
+                if (n<0 && errno==EINTR) continue;
+                if (n<=0 || interrupted()) throw std::runtime_error("feeder write failed");
+                data.remove_prefix(static_cast<size_t>(n));
+            }
+            auto src="/proc/self/fd/"+std::to_string(fd.get());
+            if (fchmod(fd.get(),mode) || fsync(fd.get()) || interrupted() ||
+                linkat(AT_FDCWD,src.c_str(),parent.get(),path.filename().c_str(),AT_SYMLINK_FOLLOW))
+                throw std::runtime_error("feeder publish failed");
+        }
+        if (fsync(parent.get()) || !matches()) throw std::runtime_error("feeder durability failure");
+    }
+};
+auto objects(const Path &root) {
+    std::array<Object,2> files{{{root/"usr/local/sbin/eaidk-trial-feed",{reinterpret_cast<const char *>(feeder),sizeof feeder},0755},
+                               {root/"etc/systemd/system"/service,{reinterpret_cast<const char *>(unit),sizeof unit},0644}}};
+    for (auto &file:files) {
+        for (auto parent=file.path.parent_path();;parent=parent.parent_path()) {
+            struct stat st{};
+            if (!root.is_absolute() || lstat(parent.c_str(),&st) || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() ||
+                (st.st_mode&0022)) throw std::runtime_error("unsafe feeder destination");
+            if (parent==root) break;
+            if (parent=="/") throw std::runtime_error("bad feeder root");
+        }
+    }
+    return files;
+}
+}
+bool feeder_control(std::string_view action) {
+    std::vector<std::string> argv{"/usr/bin/systemctl",std::string(action)};
+    if (action=="show") argv.insert(argv.end(),{"--property=FragmentPath","--property=DropInPaths","--property=LoadState"});
+    if (action!="daemon-reload") argv.emplace_back(service);
+    auto result=run(argv,std::chrono::seconds(15));
+    if (!result.ok()) return false;
+    if (action=="is-enabled") return result.out=="enabled\n";
+    if (action=="show") return result.out.contains("LoadState=loaded\n") && result.out.contains("DropInPaths=\n") &&
+        result.out.contains("FragmentPath=/etc/systemd/system/eaidk-ota-trial-feed.service\n");
+    return true;
+}
+bool feeder_ready(const Path &root,const Systemctl &ctl) {
+    for (auto &item:objects(root)) if (!item.matches()) return false;
+    return ctl("show") && ctl("is-enabled");
+}
+int deploy_feeder(const Path &root,const Systemctl &ctl) {
+    auto files=objects(root);
+    for (auto &file:files) if (std::filesystem::symlink_status(file.path).type()!=std::filesystem::file_type::not_found &&
+                                !file.matches()) return 5;
+    for (auto &file:files) file.publish();
+    if (!ctl("daemon-reload") || !ctl("show") || (!ctl("is-enabled") && !ctl("enable")) || !feeder_ready(root,ctl)) return 1;
+    return 0;
+}
+int install_feeder() {
+    if (getuid() || geteuid()) return 3;
+    auto guard=lock("/run/eaidk-ota-feeder.lock");
+    if (read_file("/proc/cmdline",8192).contains("eaidk_ota_")) return 5;
+    int rc=deploy_feeder("/",feeder_control);
+    if (!rc) std::cout<<"TRIAL_FEED_INSTALL=PASS\n  /usr/local/sbin/eaidk-trial-feed\n  /etc/systemd/system/"
+                      <<service<<" (enabled; runs only on eaidk_ota_trial= boots)\n";
+    return std::cout.flush()?rc:1;
+}
+}

@@ -2,6 +2,7 @@
 #include "ota_bundle.hpp"
 #include "ota_store.hpp"
 #include "ota_auth.hpp"
+#include "ota_feeder.hpp"
 #include "raw_json.hpp"
 #include "runtime.hpp"
 #include <algorithm>
@@ -124,6 +125,7 @@ int ota(Args args) {
     while (n<args.size() && args[n].starts_with('-')) {
         auto arg=args[n++];
         if (arg=="--help" || arg=="-h") {
+            std::puts("Infrastructure: eaidk-ota install-trial-feed (root; enable only, never start)");
             std::puts("Usage: eaidk-ota [--json] [--state-dir DIR] [--boot-dir DIR] [--backend auto|none|raw] [--raw-device PATH] status|history|audit-offline ROOT|inspect BUNDLE|verify BUNDLE [--release RELEASE]|stage BUNDLE|plan-install RELEASE|install-candidate|install-candidate-hang-test|authorize-local [--candidate ID --bundle-sha256 HASH --stable LABEL]");
             return 0;
         }
@@ -149,6 +151,7 @@ int ota(Args args) {
             query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules"),string(args[1]),machine);
     if (cmd=="stage" && args.size()==2 && !args[1].starts_with('-')) return stage(dir,args[1]);
     if (args.size()!=1) throw UsageError("invalid OTA arguments");
+    if (cmd=="install-trial-feed") return install_feeder();
     if (cmd=="install-candidate" || cmd=="install-candidate-hang-test") {
         if (backend=="none" || (opts.contains("--raw-device") && opts.at("--raw-device")!="/dev/mmcblk2")) return 3;
         return install_candidate(opts,dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),
