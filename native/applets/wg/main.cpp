@@ -1,0 +1,22 @@
+#include "gateway.hpp"
+#include <iostream>
+#include <csignal>
+
+namespace eaidk {
+int wg(Args args) {
+    require_root();
+    auto role=read_file("/etc/eaidk-wg/role",32);
+    if (role.ends_with('\n')) role.pop_back();
+    bool board=role=="board";
+    if (!board && role!="server") throw std::runtime_error("no installed WG role");
+    auto env=config(read_file("/etc/eaidk-wg/"+role+".env",65536));
+    auto &name=env["WG_TLS_SERVER_NAME"];
+    if (name.empty()) name="eaidk-wg.internal";
+    gateway::Certificate cert{name,env["WG_PUBLIC_ENDPOINT"],board?"/etc/eaidk-wg/wss-ca.pem":
+        "/etc/eaidk-wg/pki/issuer/ca.pem",env["WG_TLS_CERT"],board};
+    std::signal(SIGPIPE,SIG_IGN);
+    if (args.size()==1 && args.front()=="cert-status") return cert.status(std::cout);
+    std::cout<<"Usage: sudo eaidk-wg cert-status\n";
+    return args.size()==1 && (args.front()=="help" || args.front()=="--help" || args.front()=="-h") ? 0 : 2;
+}
+}
