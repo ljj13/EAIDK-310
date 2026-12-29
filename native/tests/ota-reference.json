@@ -1,0 +1,482 @@
+{
+  "commands": {
+    "arm": {
+      "effects": [
+        "raw-arm",
+        "ARMED",
+        "history"
+      ],
+      "handler": "cmd_arm",
+      "options": {}
+    },
+    "audit": {
+      "effects": [],
+      "handler": "cmd_inventory",
+      "options": {}
+    },
+    "audit-offline": {
+      "effects": [],
+      "handler": "cmd_offline_audit",
+      "options": {
+        "root": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": true,
+          "type": null
+        }
+      }
+    },
+    "authorize-local": {
+      "effects": [
+        "runtime-token"
+      ],
+      "handler": "cmd_authorize_local",
+      "options": {
+        "--bundle-sha256": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": false,
+          "type": null
+        },
+        "--candidate": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": false,
+          "type": null
+        },
+        "--stable": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": false,
+          "type": null
+        }
+      }
+    },
+    "commit": {
+      "effects": [
+        "default-menu",
+        "raw-clear",
+        "COMMITTED",
+        "history"
+      ],
+      "handler": "cmd_commit",
+      "options": {}
+    },
+    "health": {
+      "effects": [
+        "HEALTHY",
+        "history"
+      ],
+      "handler": "cmd_health",
+      "options": {
+        "--expected-release": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": false,
+          "type": null
+        },
+        "--network-retries": {
+          "choices": null,
+          "default": 3,
+          "nargs": null,
+          "required": false,
+          "type": "int"
+        },
+        "--network-retry-wait": {
+          "choices": null,
+          "default": 60,
+          "nargs": null,
+          "required": false,
+          "type": "int"
+        }
+      }
+    },
+    "history": {
+      "effects": [],
+      "handler": "cmd_history",
+      "options": {}
+    },
+    "inspect": {
+      "effects": [],
+      "handler": "cmd_inspect",
+      "options": {
+        "bundle": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": true,
+          "type": null
+        }
+      }
+    },
+    "install-candidate": {
+      "effects": [
+        "boot-files",
+        "modules",
+        "candidate-menu",
+        "STAGED",
+        "history"
+      ],
+      "handler": "cmd_install_candidate",
+      "options": {}
+    },
+    "install-candidate-hang-test": {
+      "effects": [
+        "boot-files",
+        "modules",
+        "candidate-menu",
+        "STAGED",
+        "history"
+      ],
+      "handler": "cmd_install_candidate_hang_test",
+      "options": {}
+    },
+    "install-trial-feed": {
+      "effects": [
+        "feeder",
+        "unit",
+        "enable"
+      ],
+      "handler": "cmd_install_trial_feed",
+      "options": {}
+    },
+    "inventory": {
+      "effects": [],
+      "handler": "cmd_inventory",
+      "options": {}
+    },
+    "plan-install": {
+      "effects": [],
+      "handler": "cmd_plan_install",
+      "options": {
+        "release": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": true,
+          "type": null
+        }
+      }
+    },
+    "prune-kernels": {
+      "effects": [
+        "default-menu",
+        "boot-delete",
+        "modules-delete",
+        "history"
+      ],
+      "handler": "cmd_prune_kernels",
+      "options": {
+        "--yes": {
+          "choices": null,
+          "default": false,
+          "nargs": 0,
+          "required": false,
+          "type": null
+        },
+        "release": {
+          "choices": null,
+          "default": null,
+          "nargs": "?",
+          "required": false,
+          "type": null
+        }
+      }
+    },
+    "prune-staging": {
+      "effects": [
+        "staging-delete",
+        "history"
+      ],
+      "handler": "cmd_prune_staging",
+      "options": {
+        "--keep": {
+          "choices": null,
+          "default": 1,
+          "nargs": null,
+          "required": false,
+          "type": "int"
+        },
+        "--yes": {
+          "choices": null,
+          "default": false,
+          "nargs": 0,
+          "required": false,
+          "type": null
+        }
+      }
+    },
+    "rollback": {
+      "effects": [
+        "raw-clear",
+        "ROLLED_BACK",
+        "history"
+      ],
+      "handler": "cmd_rollback",
+      "options": {}
+    },
+    "stage": {
+      "effects": [
+        "staging",
+        "STAGED",
+        "history",
+        "|",
+        "FAILED",
+        "history"
+      ],
+      "handler": "cmd_stage",
+      "options": {
+        "bundle": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": true,
+          "type": null
+        }
+      }
+    },
+    "status": {
+      "effects": [],
+      "handler": "cmd_status",
+      "options": {}
+    },
+    "try": {
+      "effects": [
+        "raw-arm",
+        "ARMED",
+        "history"
+      ],
+      "handler": "cmd_try",
+      "options": {}
+    },
+    "verify": {
+      "effects": [],
+      "handler": "cmd_verify",
+      "options": {
+        "--release": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": false,
+          "type": null
+        },
+        "bundle": {
+          "choices": null,
+          "default": null,
+          "nargs": null,
+          "required": true,
+          "type": null
+        }
+      }
+    }
+  },
+  "exits": {
+    "EXIT_AUTH": 3,
+    "EXIT_BACKEND": 4,
+    "EXIT_CONFLICT": 5,
+    "EXIT_ERROR": 1,
+    "EXIT_HEALTH_CRITICAL": 6,
+    "EXIT_HEALTH_REMOTE": 7,
+    "EXIT_OK": 0,
+    "EXIT_VERIFY": 2
+  },
+  "gates": {
+    "add": [
+      "candidate_conf_present",
+      "candidate_conf_parseable",
+      "candidate_conf_identity_matches_plan",
+      "candidate_conf_refs_expected_image",
+      "candidate_conf_refs_expected_uinitrd",
+      "candidate_conf_refs_expected_dtb",
+      "image_hash_matches_plan",
+      "uinitrd_hash_matches_plan",
+      "dtb_hash_matches_plan",
+      "module_tree_present",
+      "modules_dep_present",
+      "module_release_matches_candidate",
+      "install_marker_matches_candidate",
+      "trial_marker_present_in_append",
+      "append_root_matches_stable",
+      "rollback_target_is_current_stable",
+      "backend_identity_pass",
+      "raw_state_currently_safe",
+      "trial_feed_binary_present",
+      "trial_feed_unit_present",
+      "trial_feed_unit_valid",
+      "watchdog_device_present",
+      "kernel_watchdog_handoff_supported",
+      "candidate_trial_marker_valid",
+      "feeder_can_identify_current_trial",
+      "feeder_not_active_on_normal_stable_boot"
+    ],
+    "arm_extra": [
+      "raw_redundant_pair_valid"
+    ],
+    "check": [
+      "archive_readable",
+      "no_path_traversal",
+      "manifest_present",
+      "manifest_exhaustive",
+      "bundle_sha256_computed",
+      "bundle_sha256_matches_sidecar",
+      "payload_extract",
+      "payload_sha256",
+      "payload_sizes",
+      "dtb_present",
+      "dtb_board_identity",
+      "release_consistent",
+      "release_matches_request",
+      "modules_single_release",
+      "no_foreign_modules",
+      "image_present",
+      "uinitrd_present",
+      "image_localversion",
+      "build_gate_pass",
+      "build_release_matches",
+      "module_count_matches_report",
+      "no_build_path_leak",
+      "size_plausible"
+    ],
+    "crit": [
+      "kernel_release",
+      "kernel_is_candidate",
+      "root_rw",
+      "systemd_running",
+      "boot_readable",
+      "emmc_present",
+      "eth0_present",
+      "zram_present",
+      "zram_lz4",
+      "thermal_readable",
+      "no_panic_oops",
+      "mount/",
+      "mount/boot"
+    ],
+    "remote_check": [
+      "dhcpv4",
+      "gw4",
+      "portal4",
+      "v6_addr",
+      "v6_internet",
+      "v6_dns",
+      "shellcrash",
+      "proxy7890_v4",
+      "tailscaled",
+      "tailscale_online"
+    ]
+  },
+  "globals": {
+    "--backend": {
+      "choices": [
+        "auto",
+        "none",
+        "raw"
+      ],
+      "default": "auto",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--boot-dir": {
+      "choices": null,
+      "default": "/boot",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--bootstate-tool": {
+      "choices": null,
+      "default": "eaidk-bootstate",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--config-dir": {
+      "choices": null,
+      "default": "/etc/eaidk-ota",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--json": {
+      "choices": null,
+      "default": false,
+      "nargs": 0,
+      "required": false,
+      "type": null
+    },
+    "--modules-dir": {
+      "choices": null,
+      "default": "/lib/modules",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--raw-device": {
+      "choices": null,
+      "default": "/dev/mmcblk2",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--run-dir": {
+      "choices": null,
+      "default": "/run/eaidk-ota",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--state-dir": {
+      "choices": null,
+      "default": "/var/lib/eaidk-ota",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--trial-feed-bin": {
+      "choices": null,
+      "default": "/usr/local/sbin/eaidk-trial-feed",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--trial-feed-unit": {
+      "choices": null,
+      "default": "/etc/systemd/system/eaidk-ota-trial-feed.service",
+      "nargs": null,
+      "required": false,
+      "type": null
+    },
+    "--watchdog-dev": {
+      "choices": null,
+      "default": "/dev/watchdog0",
+      "nargs": null,
+      "required": false,
+      "type": null
+    }
+  },
+  "sha256_lf": "38b79f8951815073f2aaeb71b38d5ec692873c11d3c575a26cc64c58d649f26a",
+  "states": [
+    "IDLE",
+    "VERIFIED",
+    "STAGED",
+    "ARMED",
+    "BOOTING",
+    "HEALTH_PENDING",
+    "HEALTHY",
+    "COMMITTED",
+    "ROLLBACK_PENDING",
+    "ROLLED_BACK",
+    "FAILED"
+  ],
+  "ttl": 900,
+  "ttys": [
+    "/dev/ttyS2",
+    "/dev/tty1"
+  ]
+}
