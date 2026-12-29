@@ -8,7 +8,8 @@ import sys
 import tempfile
 from payload import fixture, release, digest
 
-routes = sys.argv[1] == '--routes'
+reconcile = sys.argv[1] == '--reconcile'
+routes = reconcile or sys.argv[1] == '--routes'
 if routes:
     del sys.argv[1]
 native = [*sys.argv[1:-1], 'ota']
@@ -95,6 +96,43 @@ with tempfile.TemporaryDirectory() as tmp:
         (boot/'kernel').write_text(release)
         (boot/'cmdline').write_text(json.loads(initial)['candidate_identity']['parsed']['append'])
         health = ('--json', 'health', '--expected-release', release, '--network-retries', '1')
+        if reconcile:
+            (boot/'active').touch()
+            run(*health)
+            def grant(label):
+                run('authorize-local','--stable',label,'--candidate',release,'--bundle-sha256',sha)
+            grant(stable)
+            run('commit',code=72)
+            promoted = conf.read_bytes()
+            stamp = conf.stat().st_ino
+            final = raw.read_bytes()
+            pending = meta.read_bytes()
+            (boot/'active').unlink()
+            (boot/'reboot').touch()
+            run('commit',code=3)
+            grant(stable)
+            run('commit',code=3)
+            grant('rockchip-kernel-'+release)
+            run('commit',code=3)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait\n')
+            raw.write_bytes(trial)
+            run('commit',code=5)
+            assert raw.read_bytes()==trial
+            raw.write_bytes(final)
+            (boot/'idle').unlink()
+            run('commit',code=3)
+            (boot/'idle').touch()
+            for key,code in [('ping',7),('dmesg',6)]:
+                (boot/key).touch()
+                run('commit',code=code)
+                (boot/key).unlink()
+            assert meta.read_bytes()==pending and raw.read_bytes()==final
+            assert 'candidate committed' in run('commit')
+            done=json.loads(meta.read_text())
+            assert done['state']=='COMMITTED' and done['commit_boot_id']==done['recovery_boot_id']=='normal'
+            assert done['recovery_health']['remote_pass'] and done['recovery_health']['critical_pass']
+            assert raw.read_bytes()==final and conf.read_bytes()==promoted and conf.stat().st_ino==stamp
+            sys.exit(0)
         run(*health, cmd=native, code=3)
         run(*health, code=5)
         (boot/'active').touch()

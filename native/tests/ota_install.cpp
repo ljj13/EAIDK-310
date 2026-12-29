@@ -44,7 +44,10 @@ bool arm_platform(const Settings &,const Path &,const Path &boot,const Path &) {
 }
 bool idle_platform(const Path &boot) { return std::filesystem::exists(boot/"idle"); }
 static Path fixture() {return image.parent_path();}
-Epoch current_epoch() { return {!image.empty() && std::filesystem::exists(fixture()/"cmdline")?"next":"fixture",1700000000,120}; }
+Epoch current_epoch() {
+    if (!image.empty() && std::filesystem::exists(fixture()/"reboot")) return {"normal",1700001000,45};
+    return {!image.empty() && std::filesystem::exists(fixture()/"cmdline")?"next":"fixture",1700000000,120};
+}
 std::string running_cmdline() {return read_file(fixture()/"cmdline");}
 bool active_platform(const Path &boot) {
     if (++health_checks==2 && std::filesystem::exists(boot/"fault")) failure=read_file(boot/"fault");

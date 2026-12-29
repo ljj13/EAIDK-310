@@ -94,7 +94,8 @@ bool authorized(const Settings &opts,const json &state,const string &stable,bool
         if (state.contains("candidate_identity") && !state.at("candidate_identity").is_null()) {
             auto old=state.at("candidate_identity").at("stable_default").get<string>();
             check(old==stable || promoted);
-            if (promoted && token.at("binding")==binding(id,hash,old)) return true;
+            if (promoted && (!state.contains("health_boot_id") || state.at("health_boot_id")==now.boot) &&
+                token.at("binding")==binding(id,hash,old)) return true;
         }
         return token.at("binding")==binding(id,hash,stable);
     } catch (const std::exception &) { return false; }
