@@ -1,4 +1,5 @@
 #include "ota_auth.hpp"
+#include "ota_trial.hpp"
 #include "ota_bundle.hpp"
 #include "raw.h"
 #include <fcntl.h>
@@ -31,6 +32,18 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 }
 }
 int main(int argc,char **argv) try {
+    if (argc==3 && std::string_view(argv[1])=="routes") {
+        using namespace eaidk::update;
+        for (auto &item:document(argv[2])) {
+            raw_snapshot disk{};
+            auto sectors=item.at("sectors").get<std::vector<uint8_t>>();
+            if (sectors.size()!=sizeof disk.sectors) return 2;
+            std::memcpy(disk.sectors,sectors.data(),sectors.size());
+            auto got=boot_route(item.at("state"),disk,item.at("boot"),item.at("kernel"),item.at("cmd"),item.at("uuid"));
+            std::cout<<(got==Route::trial?"trial":got==Route::fallback?"fallback":"unknown")<<'\n';
+        }
+        return 0;
+    }
     if (argc==6 && std::string_view(argv[1])=="contract") {
         eaidk::update::Store store(argv[2]);
         try {

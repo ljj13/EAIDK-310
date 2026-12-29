@@ -2,6 +2,8 @@
 #include "ota_auth.hpp"
 #include "ota_bundle.hpp"
 #include "raw_json.hpp"
+#include "ota_trial.hpp"
+#include <sstream>
 #include <cstring>
 #include <iostream>
 #include <sys/file.h>
@@ -14,6 +16,19 @@ std::string fingerprint(const raw_snapshot &s) {
     sum.update(reinterpret_cast<const char *>(&s.sectors),sizeof s.sectors);
     return sum.finish();
 }
+json successors(raw_snapshot s) {
+    if (raw_select(&s.pair,s.sectors[0],RAW_SIZE,s.sectors[1],RAW_SIZE) ||
+        s.pair.errors[0] || s.pair.errors[1]) throw Conflict("invalid arm result");
+    auto advance=[&](raw_route route) {
+        auto boot=raw_simulate(&s.pair,RAW_BOOTLIMIT);
+        if (!boot.stored || boot.route!=route) throw Conflict("unexpected firmware route");
+        int index=s.pair.selected;
+        raw_encode(s.sectors[index],&s.pair.records[index]);
+        return fingerprint(s);
+    };
+    auto trial=advance(RAW_CANDIDATE);
+    return {{"trial",trial},{"fallback",advance(RAW_ALTBOOT)}};
+}
 raw_snapshot inspect_pair(int fd) {
     raw_snapshot s{};
     if (flock(fd,LOCK_SH|LOCK_NB) ||
@@ -25,6 +40,47 @@ raw_snapshot inspect_pair(int fd) {
     return s;
 }
 }
+
+Route boot_route(const json &state,const raw_snapshot &disk,const std::string &boot_id,
+                 const std::string &kernel,const std::string &cmdline,const std::string &mounted) try {
+    using std::string;
+    const auto &phase=state.at("state");
+    const auto &identity=state.at("candidate_identity");
+    auto id=state.at("release").get<string>(),digest=state.at("bundle_sha256").get<string>();
+    if ((phase!="ARMING" && phase!="ARMED" && phase!="HEALTHY") ||
+        boot_id.empty() || state.at("arm_boot_id").get<string>().empty() || state.at("arm_boot_id")==boot_id ||
+        state.at("backend")!="RawBootstateBackend" || state.at("arm_candidate")!=identity ||
+        identity.at("backend")!="RAW_REDUNDANT" || identity.at("release")!=id || identity.at("bundle_sha256")!=digest ||
+        !storage::kernel_id(id) || digest.size()!=64 || digest.find_first_not_of("0123456789abcdef")!=string::npos ||
+        cmdline.size()>8192 || cmdline.contains('\0')) return Route::unknown;
+    raw_pair pair{};
+    if (raw_select(&pair,disk.sectors[0],RAW_SIZE,disk.sectors[1],RAW_SIZE) || pair.errors[0] || pair.errors[1])
+        return Route::unknown;
+    auto &current=pair.records[pair.selected],&prior=pair.records[1-pair.selected];
+    if (current.upgrade!=1 || prior.upgrade!=1 || current.sequence<=prior.sequence ||
+        current.sequence-prior.sequence!=1 || current.count!=prior.count+1) return Route::unknown;
+    auto marker="eaidk_ota_trial="+id+"@"+digest.substr(0,12);
+    auto append=identity.at("parsed").at("append").get<string>();
+    if (identity.at("marker")!=marker || !append.ends_with(" "+marker)) return Route::unknown;
+    append.resize(append.size()-marker.size()-1);
+    constexpr std::string_view hang=" eaidk_ota_hang_test=1";
+    bool injected=append.ends_with(hang);
+    if (injected) append.resize(append.size()-hang.size());
+    std::istringstream tokens(cmdline);
+    string base;
+    unsigned markers=0;
+    for (string token;tokens>>token;) {
+        if (token==marker) ++markers;
+        else base+=token+" ";
+    }
+    if (stable_uuid(append)!=mounted || stable_uuid(base)!=mounted) return Route::unknown;
+    const auto &next=state.at("arm_successors");
+    if (current.count==1 && next.at("trial")==fingerprint(disk) && kernel==id && markers==1 && !injected &&
+        (phase!="HEALTHY" || state.at("health_boot_id")==boot_id)) return Route::trial;
+    if (current.count==2 && next.at("fallback")==fingerprint(disk) && !markers && kernel!=id &&
+        storage::kernel_id(kernel) && identity.at("stable_default")=="rockchip-kernel-"+kernel) return Route::fallback;
+    return Route::unknown;
+} catch (const std::exception &) { return Route::unknown; }
 
 int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) try {
     try { if (!arm_platform(opts,dir,boot,modules)) return 3; }
@@ -62,7 +118,7 @@ int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &module
     if (selected.upgrade) {
         // A retry can acknowledge an exact durable result, never issue a second arm.
         if (phase=="STAGED" || selected.count || pair.records[1-pair.selected].upgrade ||
-            state.at("arm_after")!=hash) return 5;
+            state.at("arm_after")!=hash || state.at("arm_successors")!=successors(before)) return 5;
         if (phase=="ARMED") {
             if (state.at("bootstate")!=raw_description(before)) return 5;
             std::cout<<"already armed via RawBootstateBackend; bootstate unchanged\n";
@@ -77,9 +133,11 @@ int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &module
         auto after=fingerprint(expected);
         if (phase=="STAGED") {
             state.update(json{{"state","ARMING"},{"backend","RawBootstateBackend"},{"arm_boot_id",epoch},
-                {"arm_candidate",conf.identity},{"arm_before",hash},{"arm_after",after}});
+                {"arm_candidate",conf.identity},{"arm_before",hash},{"arm_after",after},
+                {"arm_successors",successors(expected)}});
             store.publish(state,{{"release",state.at("release")},{"arm_after",after}});
-        } else if (state.at("arm_before")!=hash || state.at("arm_after")!=after) return 5;
+        } else if (state.at("arm_before")!=hash || state.at("arm_after")!=after ||
+                   state.at("arm_successors")!=successors(expected)) return 5;
         if (!gate()) return 3;
         raw_request request{"/dev/mmcblk2",RAW_ARM,true,true,nullptr,0};
         raw_snapshot result{};

@@ -97,6 +97,8 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   target_link_options(ota-install-test PRIVATE -Wl,--wrap=raw_execute_if)
   add_test(NAME ota-install COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_install.py"
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk> $<TARGET_FILE:ota-install-test>)
+  add_test(NAME ota-routes COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_install.py" --routes
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk> $<TARGET_FILE:ota-install-test>)
   add_executable(ota-modules-test tests/ota_modules.cpp)
   target_link_libraries(ota-modules-test PRIVATE ota-data)
   target_link_options(ota-modules-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=renameat2,--wrap=linkat)

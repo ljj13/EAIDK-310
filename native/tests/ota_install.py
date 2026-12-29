@@ -8,6 +8,9 @@ import sys
 import tempfile
 from payload import fixture, release, digest
 
+routes = sys.argv[1] == '--routes'
+if routes:
+    del sys.argv[1]
 native = [*sys.argv[1:-1], 'ota']
 test = [*sys.argv[1:-2], sys.argv[-1]]
 stable = 'rockchip-kernel-6.18.55-eaidk310-wifi3'
@@ -57,6 +60,15 @@ with tempfile.TemporaryDirectory() as tmp:
     run(install, code=5)
     conf.write_text(menu)
     assert not list(modules.iterdir()) and not list(boot.glob('Image-*'))
+
+    if routes:
+        from ota_routes import exercise
+        run(install)
+        (boot/'idle').touch()
+        (boot/'after-write').touch()
+        run('arm', code=72)
+        exercise(test, root, json.loads(meta.read_text()), uuid)
+        sys.exit(0)
 
     def contract(ok, running=uuid):
         before = meta.read_bytes(), raw.read_bytes(), sorted((state/'history').iterdir())
