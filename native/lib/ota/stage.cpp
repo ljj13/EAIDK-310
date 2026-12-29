@@ -1,4 +1,5 @@
 #include "ota_bundle.hpp"
+#include "boot_files.hpp"
 #include <fcntl.h>
 #include <iostream>
 #include <optional>
@@ -64,6 +65,30 @@ void verify_tree(const Path &root,const storage::Payload &payload,bool sync) {
     check(count==payload.hashes.size(),"stage incomplete");
     if (sync) for (auto i=dirs.rbegin();i!=dirs.rend();++i) barrier(*i);
 }
+}
+
+storage::Payload staged_payload(const Path &dir,const json &state,const std::string &id) {
+    check_parents(dir);
+    trusted(dir,true);
+    trusted(dir/"state.json",false);
+    trusted(dir/"staging",true);
+    check(storage::kernel_id(id) && state.at("state")=="STAGED" && state.at("release")==id,"not the staged release");
+    auto root=dir/"staging"/id;
+    trusted(root,true);
+    auto hash=state.at("bundle_sha256").get<std::string>();
+    check(hash.size()==64 && hash.find_first_not_of("0123456789abcdef")==hash.npos &&
+          read_file(root/".bundle.sha256",128)==hash+"\n","invalid bundle binding");
+    check(sha256(root/"manifest.json",4*1024*1024)==state.at("manifest_sha256").get<std::string>(),"manifest changed; restage required");
+    storage::BundleTree tree{root,id,{}};
+    size_t count=0;
+    for (fs::recursive_directory_iterator it(root),end;it!=end;++it) {
+        check(!interrupted() && it.depth()<40 && ++count<=20000,"oversized or interrupted staging scan");
+        auto &p=it->path();
+        bool directory=fs::is_directory(it->symlink_status());
+        trusted(p,directory);
+        if (!directory && p!=root/".bundle.sha256") tree.files.insert(p.lexically_relative(root).string());
+    }
+    return storage::verify_payload(tree);
 }
 
 int stage(const Path &dir,const Path &file) {

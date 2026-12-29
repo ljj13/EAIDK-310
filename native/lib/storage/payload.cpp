@@ -72,7 +72,7 @@ void module(View data,const std::string &release) {
             data.contains("vermagic="+release+" "),"module architecture or vermagic");
 }
 }
-Payload verify_payload(const Archive &archive) {
+Payload verify_payload(const BundleTree &archive) {
     const auto &id=archive.release;
     auto sep=id.find("-eaidk310-");
     require(kernel_id(id) && sep!=id.npos,"kernel release");
