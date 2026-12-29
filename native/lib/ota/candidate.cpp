@@ -1,6 +1,7 @@
 #include "ota_bundle.hpp"
 #include "boot_files.hpp"
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace eaidk::update {
 using std::string;
@@ -55,6 +56,44 @@ void Candidate::verify() const {
     auto &fields=menu.entries.front().second;
     check(parsed.at("linux")==fields.at("LINUX") && parsed.at("initrd")==fields.at("INITRD") &&
           parsed.at("fdt")==fields.at("FDT") && parsed.at("append")==fields.at("APPEND"));
+}
+Candidate verify_installed(const Path &dir,const Path &boot,const Path &modules,const json &state,
+                           const string &running_uuid) {
+    const auto id=state.at("release").get<string>();
+    const auto digest=state.at("bundle_sha256").get<string>();
+    const auto &record=state.at("installed");
+    const auto &identity=state.at("candidate_identity");
+    check(record.is_object() && record.size()==5 && identity.is_object());
+    const auto payload=staged_payload(dir,state,id);
+    const auto root=dir/"staging"/id;
+    const auto menu=storage::checked(boot,"extlinux/extlinux.conf");
+    auto trusted_menu=[](const Path &path) {
+        struct stat st{};
+        check(!lstat(path.c_str(),&st) && S_ISREG(st.st_mode) && st.st_uid==geteuid() &&
+              !(st.st_mode&0022) && st.st_nlink==1);
+    };
+    trusted_menu(menu);
+    const auto original=read_file(menu,65536);
+    const auto plan=install_plan(boot,modules,root,id,payload);
+    auto conf=candidate(boot,plan,id,digest,running_uuid,false);
+    if (identity!=conf.identity) conf=candidate(boot,plan,id,digest,running_uuid,true);
+    check(identity==conf.identity && record.at(conf.path.string())==conf.identity.at("conf_sha256"));
+    trusted_menu(conf.path);
+    conf.verify();
+    // Installation output may annotate already-present files. Compare only
+    // these two exact forms, never accept a digest prefix or arbitrary suffix.
+    (void)install_boot(boot,root,payload,true);
+    for (const auto &name:{payload.image,payload.initrd,payload.dtb}) {
+        const auto &hash=payload.hashes.at(name);
+        const auto &saved=record.at((boot/name.substr(5)).string());
+        check(saved==hash || saved==hash+" (unchanged)");
+    }
+    check(record.at((modules/id).string())==install_modules(modules,root,payload,id,digest,true));
+    trusted_menu(menu);
+    trusted_menu(conf.path);
+    check(!interrupted() && read_file(menu,65536)==original);
+    conf.verify();
+    return conf;
 }
 void Candidate::publish() const {
     auto menu=storage::parse_menu(read_file(path.parent_path()/"extlinux.conf",65536));

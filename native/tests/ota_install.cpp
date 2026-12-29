@@ -15,6 +15,14 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 }
 }
 int main(int argc,char **argv) try {
+    if (argc==6 && std::string_view(argv[1])=="contract") {
+        eaidk::update::Store store(argv[2]);
+        try {
+            auto candidate=eaidk::update::verify_installed(argv[2],argv[3],argv[4],store.read(),argv[5]);
+            std::cout<<candidate.identity.dump()<<'\n';
+            return 0;
+        } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 3; }
+    }
     if (argc==3 && std::string_view(argv[1])=="image") {
         eaidk::Fd fd(open(argv[2],O_WRONLY|O_CREAT|O_EXCL,0600));
         raw_record rec{};

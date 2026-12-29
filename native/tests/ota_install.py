@@ -57,6 +57,18 @@ with tempfile.TemporaryDirectory() as tmp:
     run(install, code=5)
     conf.write_text(menu)
     assert not list(modules.iterdir()) and not list(boot.glob('Image-*'))
+
+    def contract(ok, running=uuid):
+        before = meta.read_bytes(), raw.read_bytes(), sorted((state/'history').iterdir())
+        p = subprocess.run([*test, 'contract', state, boot, modules, running], capture_output=True, timeout=240)
+        assert p.returncode == (0 if ok else 3), (p.stdout, p.stderr)
+        assert before == (meta.read_bytes(), raw.read_bytes(), sorted((state/'history').iterdir()))
+        if ok:
+            assert json.loads(p.stdout) == entry
+        else:
+            assert not p.stdout
+
+    contract(False)
     for cmd in (install, install, install+'-hang-test'):
         out = run(cmd)
         data = json.loads(meta.read_text())
@@ -68,6 +80,35 @@ with tempfile.TemporaryDirectory() as tmp:
         assert all(f'  {k}  {v[:16]}…' in out for k, v in data['installed'].items())
         assert (modules/release/'modules.dep').is_file() and conf.read_text() == menu
         assert raw.read_bytes() == original
+        contract(True)
+    if 'EAIDK_INSTALL_FIXTURE' not in os.environ:
+        contract(False, uuid[:-1]+'2')
+        candidate = Path(entry['conf'])
+        for path in [candidate, modules/release/'modules.dep', modules/release/'.eaidk-ota-installed',
+                     *(boot/entry['parsed'][k].lstrip('/') for k in ('linux', 'initrd', 'fdt'))]:
+            saved = path.read_bytes()
+            path.unlink()
+            contract(False)
+            assert not path.exists()
+            bad = bytes([saved[0] ^ 1])+saved[1:] if saved else b'!'
+            path.write_bytes(bad)
+            contract(False)
+            assert path.read_bytes() == bad
+            path.write_bytes(saved)
+        conf.write_text(menu.replace('rootwait', 'rootwait quiet'))
+        contract(False)
+        conf.write_text(menu)
+        for key in ('marker', 'stable_default', 'bundle_sha256', 'conf_sha256'):
+            changed = json.loads(json.dumps(data))
+            changed['candidate_identity'][key] += 'x'
+            meta.write_text(json.dumps(changed))
+            contract(False)
+        changed = json.loads(json.dumps(data))
+        changed['installed'][str(boot/('Image-'+release))] += 'x'
+        meta.write_text(json.dumps(changed))
+        contract(False)
+        meta.write_text(json.dumps(data))
+        contract(True)
     (modules/release/'modules.dep').unlink()
     before = meta.read_bytes()
     run(install, code=1)
