@@ -28,7 +28,12 @@ applet(health)
 applet(bootstate)
 applet(rescue)
 add_library(rescue-data STATIC applets/rescue/disk.cpp applets/rescue/volumes.cpp)
-add_library(boot-files STATIC lib/storage/modules.cpp lib/storage/menu.cpp)
+add_library(boot-files STATIC lib/storage/modules.cpp lib/storage/menu.cpp lib/storage/archive.cpp)
+target_link_libraries(boot-files PUBLIC zstd)
+add_executable(archive-test tests/archive.cpp)
+target_link_libraries(archive-test PRIVATE boot-files)
+add_test(NAME archive COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/archive.py"
+         ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:archive-test>)
 add_executable(offline-test tests/offline.cpp)
 target_link_libraries(offline-test PRIVATE boot-files)
 add_test(NAME offline-menu COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/offline.py"

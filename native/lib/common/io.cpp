@@ -48,19 +48,26 @@ std::string read_file(const Path &path, size_t limit) {
     stream(path, limit, [&](const char *p, size_t n) { out.append(p, n); });
     return out;
 }
-std::string sha256(const Path &path, uint64_t limit) {
-    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+Sha256::Sha256() {
     if (!ctx || EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) != 1)
         throw std::runtime_error("SHA256 init");
-    stream(path, limit, [&](const char *p, size_t n) {
-        if (EVP_DigestUpdate(ctx.get(), p, n) != 1) throw std::runtime_error("SHA256 update");
-    });
+}
+void Sha256::update(const char *p, size_t n) {
+    if (!ctx || EVP_DigestUpdate(ctx.get(), p, n) != 1) throw std::runtime_error("SHA256 update");
+}
+std::string Sha256::finish() {
     std::array<unsigned char, 32> digest;
-    if (EVP_DigestFinal_ex(ctx.get(), digest.data(), nullptr) != 1) throw std::runtime_error("SHA256 final");
+    if (!ctx || EVP_DigestFinal_ex(ctx.get(), digest.data(), nullptr) != 1) throw std::runtime_error("SHA256 final");
+    ctx.reset();
     constexpr auto hex = "0123456789abcdef";
     std::string out;
     for (auto b : digest) { out += hex[b >> 4]; out += hex[b & 15]; }
     return out;
+}
+std::string sha256(const Path &path, uint64_t limit) {
+    Sha256 digest;
+    stream(path, limit, [&](const char *p, size_t n) { digest.update(p,n); });
+    return digest.finish();
 }
 void replace_file(const Path &path, std::string_view data) {
     Fd parent(open(path.has_parent_path() ? path.parent_path().c_str() : ".", O_CLOEXEC|O_DIRECTORY|O_NOFOLLOW));
