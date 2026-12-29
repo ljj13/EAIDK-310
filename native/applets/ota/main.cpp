@@ -152,8 +152,6 @@ int ota(Args args) {
     if (cmd=="stage" && args.size()==2 && !args[1].starts_with('-')) return stage(dir,args[1]);
     if (args.size()!=1) throw UsageError("invalid OTA arguments");
     if (cmd=="install-trial-feed") return install_feeder();
-    if (cmd=="arm" || cmd=="try") return arm_candidate(dir,opts.contains("--raw-device")?opts.at("--raw-device"):"/dev/mmcblk2");
-    if (cmd=="rollback") return rollback_candidate(dir,opts.contains("--raw-device")?opts.at("--raw-device"):"/dev/mmcblk2");
     if (cmd=="install-candidate" || cmd=="install-candidate-hang-test") {
         if (backend=="none" || (opts.contains("--raw-device") && opts.at("--raw-device")!="/dev/mmcblk2")) return 3;
         return install_candidate(opts,dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),

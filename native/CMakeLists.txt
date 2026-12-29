@@ -75,7 +75,7 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   add_library(ota-data STATIC lib/ota/store.cpp)
   target_sources(ota-data PRIVATE lib/ota/auth.cpp lib/ota/console.cpp)
   target_sources(ota-data PRIVATE lib/ota/candidate.cpp)
-  target_sources(ota-data PRIVATE lib/ota/install.cpp lib/ota/install_disk.cpp lib/ota/lifecycle.cpp)
+  target_sources(ota-data PRIVATE lib/ota/install.cpp lib/ota/install_disk.cpp)
   add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/feed_payload.hpp"
     COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/cmake/feed_payload.py"
             $<TARGET_FILE:eaidk-trial-feed> "${CMAKE_CURRENT_SOURCE_DIR}/watchdog/eaidk-ota-trial-feed.service"
