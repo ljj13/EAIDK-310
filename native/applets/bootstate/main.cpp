@@ -1,5 +1,5 @@
 #include "runtime.hpp"
-#include "raw.h"
+#include "raw_json.hpp"
 #include "bytes_le.h"
 #include <nlohmann/json.hpp>
 #include <zlib.h>
@@ -45,7 +45,8 @@ json diagnostic(const uint8_t *d) {
         {"manfid",d[12]},{"name",ascii(d+16,8)},{"capacity",capacity},{"selected_seq",eaidk_load_le32(d+32)},
         {"selected_copy",d[36]},{"upgrade_available",d[37]},{"bootcount",d[38]},{"bootcount_stored",bool(d[39])}};
 }
-json describe(const raw_snapshot &s) {
+}
+json raw_description(const raw_snapshot &s) {
     auto &p=s.pair;
     json j={{"lba_a",RAW_LBA_A},{"lba_b",RAW_LBA_B},{"records",json::array()},{"selected",p.selected},
             {"bootcount",0},{"upgrade_available",0},{"fail_closed",p.selected<0}};
@@ -68,6 +69,7 @@ json describe(const raw_snapshot &s) {
     if (!diag.is_null()) j["diag"]=diag;
     return j;
 }
+namespace {
 int numeric(const Settings &opts,const string &key) {
     if (!opts.contains(key)) return 1;
     auto &v=opts.at(key);
@@ -151,7 +153,7 @@ int bootstate(Args args) {
             "sequence exhausted","already armed","I/O failure","write or device permission denied","lock busy","readback failed","media identity mismatch"};
         throw std::runtime_error(errors[err]);
     }
-    auto result=describe(s);
+    auto result=raw_description(s);
     if (cmd=="simulate") result=simulate(s.pair,result,numeric(o,"--bootlimit"),numeric(o,"--boots"));
     if (req.action!=RAW_INSPECT) result["action"]=cmd;
     if (global || o.contains("--json")) std::cout<<result.dump(2,' ',true)<<'\n';

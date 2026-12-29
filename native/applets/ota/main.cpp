@@ -1,0 +1,150 @@
+#include "boot_files.hpp"
+#include "ota_store.hpp"
+#include "raw_json.hpp"
+#include "runtime.hpp"
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+
+namespace eaidk::update {
+namespace fs = std::filesystem;
+namespace {
+using std::string;
+using std::string_view;
+bool absent(const Path &path) {
+    return fs::symlink_status(path).type() == fs::file_type::not_found;
+}
+std::vector<Path> children(const Path &root) {
+    std::vector<Path> paths;
+    if (absent(root)) return paths;
+    if (!fs::is_directory(fs::symlink_status(root))) throw std::runtime_error("unsafe OTA directory");
+    for (const auto &e: fs::directory_iterator(root)) {
+        if (paths.size() >= 8192) throw std::length_error("OTA directory limit");
+        paths.push_back(e.path());
+    }
+    std::ranges::sort(paths);
+    return paths;
+}
+string text(const json &row,const char *key,string fallback="None") {
+    if (!row.contains(key)) return fallback;
+    const auto &v=row.at(key);
+    if (v.is_null()) return "None";
+    string result=v.is_string()?v.get<string>():v.dump();
+    for (auto &c:result) if (static_cast<unsigned char>(c)<32 || c==127) c='?';
+    return result;
+}
+void history(const Path &dir,bool machine) {
+    if (!absent(dir/".metadata-intent")) throw std::runtime_error("OTA metadata transaction pending");
+    json rows=json::array();
+    size_t remaining=8*1024*1024;
+    for (auto &file:children(dir/"history")) {
+        if (file.extension()!=".json") continue;
+        try {
+            auto event=document(file,std::min(remaining,size_t{1024*1024}));
+            if (!event.is_object()) throw std::runtime_error("invalid history object");
+            auto size=event.dump().size();
+            if (size>remaining) throw std::length_error("history size limit");
+            remaining-=size;
+            rows.push_back(std::move(event));
+        } catch (const json::parse_error &) {
+            log_error("skipping malformed history JSON");
+        }
+    }
+    if (machine) return print_json(rows);
+    for (size_t i=rows.size()>20?rows.size()-20:0;i<rows.size();++i) {
+        auto &r=rows.at(i);
+        std::cout<<text(r,"at")<<"  "<<text(r,"from")<<" -> "<<text(r,"to")
+                 <<"  release="<<text(r,"release","-")<<'\n';
+    }
+}
+bool installed(const Path &boot) {
+    try {
+        auto dir=boot/"eaidk-ota";
+        if (!fs::is_directory(fs::symlink_status(dir))) return false;
+        auto marker=read_file(dir/"BACKEND",22);
+        return marker=="RawBootstateBackend 1" || marker=="RawBootstateBackend 1\n";
+    } catch (const std::exception &) { return false; }
+}
+void status(const Path &dir,const Path &boot,string_view backend,const Path &device,bool machine) {
+    auto state=snapshot(dir);
+    auto staged=json::array();
+    for (auto &p:children(dir/"staging")) {
+        if (!fs::is_directory(fs::symlink_status(p))) throw std::runtime_error("unsafe staging entry");
+        const auto file=p/".bundle.sha256";
+        json hash=nullptr;
+        if (!absent(file)) {
+            string s=read_file(file,256);
+            s.erase(0,s.find_first_not_of(" \t\n\r"));
+            s.erase(s.find_last_not_of(" \t\n\r")+1);
+            hash=s;
+        }
+        staged.push_back({{"release",p.filename().string()},{"bundle_sha256",hash}});
+    }
+    bool available=backend!="none" && installed(boot);
+    auto name=available || backend=="raw"?"RawBootstateBackend":"NoBackend";
+    json raw=nullptr;
+    if (available) {
+        raw_request request{device.c_str(),RAW_INSPECT,true,false,nullptr,0};
+        raw_snapshot pair{};
+        if (raw_execute(&request,&pair))
+            raw={{"state","unreadable"},{"bootcount",0},{"upgrade_available",0},{"fail_closed",true}};
+        else raw=raw_description(pair);
+    }
+    if (machine) {
+        print_json({{"state",state["state"]},{"updated",state["updated"]},{"release",state["release"]},
+            {"bundle_sha256",state["bundle_sha256"]},{"staged",staged},{"failsafe_boot_backend","RAW_REDUNDANT"},
+            {"active_backend",name},{"backend_available",available},{"bootstate",raw},{"tool_version",EAIDK_VERSION}});
+        return;
+    }
+    std::cout<<"state:      "<<text(state,"state")<<"\nrelease:    "<<text(state,"release")
+             <<"\nupdated:    "<<text(state,"updated")<<"\nbackend:    RAW_REDUNDANT (active: "<<name
+             <<", available: "<<(available?"True":"False")<<")\n";
+    if (!raw.is_null()) std::cout<<"bootstate:  bootcount="<<text(raw,"bootcount")
+        <<" upgrade_available="<<text(raw,"upgrade_available")<<" ("<<text(raw,"state")<<")\n";
+    for (auto &row:staged) {
+        auto &hash=row.at("bundle_sha256");
+        std::cout<<"staged:     "<<text(row,"release")<<" ("
+                 <<(hash.is_null() || hash==""?"?":text(row,"bundle_sha256").substr(0,16))<<"…)\n";
+    }
+}
+Path query_path(const Settings &opts,const char *key,const char *env,const char *fallback) {
+    if (opts.contains(key)) return opts.at(key);
+    const char *value=secure_getenv(env);
+    return value && *value?value:fallback;
+}
+}
+}
+
+namespace eaidk {
+int ota(Args args) {
+    using namespace update;
+    size_t n=0;
+    while (n<args.size() && args[n].starts_with('-')) {
+        auto arg=args[n++];
+        if (arg=="--help" || arg=="-h") {
+            std::puts("Usage: eaidk-ota [--json] [--state-dir DIR] [--boot-dir DIR] [--backend auto|none|raw] [--raw-device PATH] status|history|audit-offline ROOT");
+            return 0;
+        }
+        if (arg!="--json" && !arg.contains('=') && n<args.size()) ++n;
+    }
+    auto opts=parse(args.first(n),{"--json"},{"--state-dir","--boot-dir","--modules-dir","--trial-feed-bin",
+        "--trial-feed-unit","--watchdog-dev","--config-dir","--run-dir","--backend","--bootstate-tool","--raw-device"}).named;
+    auto backend=opts.contains("--backend")?opts.at("--backend"):"auto";
+    if (backend!="auto" && backend!="none" && backend!="raw") throw UsageError("invalid OTA backend");
+    args=args.subspan(n);
+    if (args.empty()) throw UsageError("missing OTA command");
+    auto cmd=args.front();
+    bool machine=opts.contains("--json");
+    if (cmd=="audit-offline" && args.size()==2 && !args[1].starts_with('-')) {
+        print_json(storage::offline(args[1]));
+        return 0;
+    }
+    if (args.size()!=1) throw UsageError("invalid OTA arguments");
+    auto dir=query_path(opts,"--state-dir","EAIDK_OTA_STATE","/var/lib/eaidk-ota");
+    if (cmd=="history") history(dir,machine);
+    else if (cmd=="status") status(dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),backend,
+        opts.contains("--raw-device")?opts.at("--raw-device"):"/dev/mmcblk2",machine);
+    else throw UsageError("unknown OTA command");
+    return std::cout.flush()?0:1;
+}
+}
