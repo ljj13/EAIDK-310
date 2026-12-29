@@ -124,5 +124,6 @@ int main(int argc,char **argv) try {
         return 0;
     }
     std::vector<std::string_view> args(argv+1,argv+argc);
+    if (args.size()>3 && args[2]=="--boot-dir") image=eaidk::Path(args[3])/"raw";
     return eaidk::ota(args);
 } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }

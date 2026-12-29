@@ -1,0 +1,129 @@
+#include "ota_trial.hpp"
+#include "ota_auth.hpp"
+#include "ota_health.hpp"
+#include "raw_json.hpp"
+#include "boot_files.hpp"
+#include <cstring>
+#include <iostream>
+#include <sys/file.h>
+#include <unistd.h>
+
+namespace eaidk::update {
+namespace {
+using std::string;
+string digest(const void *data,size_t size) {
+    Sha256 hash;
+    hash.update(static_cast<const char *>(data),size);
+    return hash.finish();
+}
+string fingerprint(const raw_snapshot &s) { return digest(s.sectors,sizeof s.sectors); }
+json sectors(const raw_snapshot &s) {
+    return json::array({s.sectors[0],s.sectors[1]});
+}
+raw_snapshot restore(const json &bytes) {
+    raw_snapshot result{};
+    if (!bytes.is_array() || bytes.size()!=2) throw Conflict("invalid trial snapshot");
+    for (size_t i=0;i<2;++i) {
+        const auto &row=bytes.at(i);
+        if (!row.is_array() || row.size()!=RAW_SIZE) throw Conflict("invalid trial sector");
+        for (size_t j=0;j<RAW_SIZE;++j) {
+            const auto &v=row.at(j);
+            if (!v.is_number_unsigned() || v.get<uint64_t>()>255) throw Conflict("invalid trial byte");
+            result.sectors[i][j]=v.get<uint8_t>();
+        }
+    }
+    return result;
+}
+// Only exact prefixes of this trial's clear operation may be resumed.
+unsigned position(raw_snapshot trial,const raw_snapshot &live,const json &expected) {
+    unsigned found=3;
+    json chain=json::array();
+    for (unsigned i=0;i<=2;++i) {
+        chain.push_back(fingerprint(trial));
+        if (!std::memcmp(trial.sectors,live.sectors,sizeof live.sectors)) found=i;
+        if (i==2) break;
+        raw_step step{};
+        if (raw_plan(&step,trial.sectors[0],trial.sectors[1],RAW_CLEAR,nullptr,0) || step.writes!=2-i)
+            throw Conflict("unexpected clear plan");
+        std::memcpy(trial.sectors[step.target],step.bytes,RAW_SIZE);
+    }
+    if (chain!=expected || found>2) throw Conflict("unexpected RAW checkpoint");
+    return found;
+}
+}
+
+int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) try {
+    try { if (!arm_platform(opts,dir,boot,modules)) return 3; }
+    catch (const std::exception &) { return 3; }
+    Store store(dir);
+    auto state=store.read();
+    bool retry=state.at("state")=="COMMITTING";
+    if (!retry && state.at("state")!="HEALTHY") return 5;
+    auto verdict=state;
+    verdict["state"]="HEALTHY";
+    const auto path=storage::checked(boot,"extlinux/extlinux.conf");
+    auto actual=read_file(path,65536);
+    auto stable=storage::parse_menu(actual).selected;
+    if (!authorized(opts,state,stable,true)) return 3;
+    auto before=retry?state.at("commit_intent").at("before").get<string>():actual;
+    auto old=storage::parse_menu(before);
+    string append;
+    for (auto &[name,fields]:old.entries) if (name==old.selected) append=fields.at("APPEND");
+    auto uuid=stable_uuid(append);
+    auto read=[&]{auto fd=trial_disk(boot,modules,append); return inspect_pair(fd.get());};
+    const auto live=read();
+    const auto trial=retry?restore(state.at("commit_intent").at("trial")):live;
+    const auto &chain=verdict.at("arm_successors").at("trial_clear");
+    auto step=position(trial,live,chain);
+    auto gate=[&](const string &text,bool feeding) {
+        auto now=current_epoch();
+        return !interrupted() && fresh_health(verdict,now) &&
+            boot_route(verdict,trial,now.boot,live_checks().kernel,running_cmdline(),uuid)==Route::trial &&
+            (!feeding || active_platform(boot)) && read_file(path,65536)==text &&
+            authorized(opts,state,storage::parse_menu(text).selected,true) &&
+            fresh_health(verdict,current_epoch()) && !interrupted();
+    };
+    if (!gate(actual,step<2)) return 3;
+    auto files=commit_files(dir,boot,modules,state,uuid,before);
+    auto &menu=files.menu;
+    json intent={{"before",before},{"after_sha256",digest(menu.after.data(),menu.after.size())},
+                 {"files",files.files_digest},{"trial",sectors(trial)}};
+    if ((step && actual!=menu.after) || (retry && state.at("commit_intent")!=intent)) return 5;
+    {
+        auto fd=trial_disk(boot,modules,append);
+        if (position(trial,inspect_pair(fd.get()),chain)!=step || !gate(actual,step<2)) return 3;
+        if (!retry) {
+            state["state"]="COMMITTING";
+            state["commit_intent"]=intent;
+            store.publish(state,{{"release",state.at("release")},{"note","promote then clear"}});
+        }
+        files.trial.verify();
+        if (!gate(actual,step<2)) return 3;
+        menu.publish();
+    }
+    if (step<2) {
+        files.trial.verify();
+        if (!gate(menu.after,true)) return 3;
+        raw_request request{"/dev/mmcblk2",RAW_CLEAR,true,true,nullptr,0};
+        raw_snapshot result{};
+        if (raw_execute_if(&request,&live,&result) || position(trial,result,chain)!=2) return 1;
+    }
+    auto fd=trial_disk(boot,modules,append);
+    if (flock(fd.get(),LOCK_SH|LOCK_NB) || fsync(fd.get())) return 1;
+    auto final=inspect_pair(fd.get());
+    if (position(trial,final,chain)!=2 || !gate(menu.after,false)) return 1;
+    for (const auto &r:final.pair.records) if (r.upgrade || r.count) return 1;
+    files.trial.verify();
+    state.erase("commit_intent");
+    state["state"]="COMMITTED";
+    state["commit_boot_id"]=verdict.at("health_boot_id");
+    state["previous_release"]=old.selected.substr(string("rockchip-kernel-").size());
+    state["promoted_default"]=menu.label;
+    state["bootstate"]=raw_description(final);
+    store.publish(state,{{"release",state.at("release")},{"promoted_default",menu.label},
+                         {"commit_boot_id",state.at("commit_boot_id")},{"bootstate",state.at("bootstate")}});
+    std::cout<<"candidate committed via RawBootstateBackend; extlinux default -> "<<menu.label
+             <<"; bootstate cleared (bootcount=0, upgrade_available=0)\n";
+    return std::cout.flush()?0:1;
+} catch (const Conflict &e) { log_error(e.what()); return 5; }
+}

@@ -169,6 +169,62 @@ with tempfile.TemporaryDirectory() as tmp:
         review(ok=False)
         conf.write_text(menu)
         assert review() == verified and raw.read_bytes() == trial
+        run('commit',cmd=native,code=3)
+        run('commit',code=3)  # authorization belongs to pre-trial boot
+        run('authorize-local','--stable',stable,'--candidate',release,'--bundle-sha256',sha)
+        (boot/'active').unlink()
+        run('commit',code=3)
+        assert meta.read_bytes() == snapshot and conf.read_text() == menu
+        (boot/'active').touch()
+        for mode in ('space','write'):
+            fault.write_text(mode)
+            assert not run('commit',code=1)
+            assert meta.read_bytes() == snapshot and conf.read_text() == menu and raw.read_bytes() == trial
+        fault.write_text('crash')
+        run('commit',code=73)
+        assert (state/'.metadata-intent').exists() and meta.read_bytes() == snapshot
+        assert conf.read_text() == menu and raw.read_bytes() == trial
+        fault.unlink()
+        (boot/'before-write').touch()
+        run('commit',code=71)
+        assert conf.read_text() == verified['after'] and raw.read_bytes() == trial
+        pending = json.loads(meta.read_bytes())
+        assert pending['state'] == 'COMMITTING' and pending['commit_intent']['before'] == menu
+        (boot/'before-write').unlink()
+        (root/'allow-boot-mutation').unlink()
+        run('commit',code=3)
+        (root/'allow-boot-mutation').touch()
+        (boot/'old.dtb').write_bytes(b'drift')
+        run('commit',code=5)
+        assert raw.read_bytes() == trial
+        (boot/'old.dtb').write_bytes(b'fixture')
+        with raw.open('r+b') as disk:
+            disk.seek(0x6400*512)
+            disk.write(encode(81,0,0))
+        run('commit',code=72)
+        final = bytearray(trial)
+        for sector, seq in [(0x6400,81),(0x7800,82)]:
+            final[sector*512:(sector+1)*512] = encode(seq,0,0)
+        assert raw.read_bytes() == final and json.loads(meta.read_bytes()) == pending
+        (boot/'active').unlink()
+        assert 'candidate committed' in run('commit')
+        done = json.loads(meta.read_text())
+        assert done['state'] == 'COMMITTED' and done['previous_release'] == old
+        assert done['commit_boot_id'] == 'next' and 'commit_intent' not in done
+        assert done['promoted_default'] == 'rockchip-kernel-'+release
+        run('commit',code=5)
+        assert raw.read_bytes() == final and conf.read_text() == verified['after']
+        # Restore the isolated HEALTHY fixture and run a clean two-write commit.
+        (boot/'after-write').unlink()
+        (boot/'active').touch()
+        meta.write_bytes(snapshot)
+        raw.write_bytes(trial)
+        conf.write_text(menu)
+        history = set((state/'history').iterdir())
+        assert 'candidate committed' in run('commit')
+        events = [json.loads(f.read_text()) for f in set((state/'history').iterdir())-history]
+        assert sorted((e['from'], e['to']) for e in events) == [('COMMITTING','COMMITTED'),('HEALTHY','COMMITTING')]
+        assert raw.read_bytes() == final and conf.read_text() == verified['after']
         sys.exit(0)
 
     def contract(ok, running=uuid):

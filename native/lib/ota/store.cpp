@@ -49,7 +49,7 @@ std::string digest(std::string_view bytes) {
 }
 void validate(const json &data) {
     static constexpr std::string_view names[]{"IDLE", "VERIFIED", "STAGED", "ARMING", "ARMED", "BOOTING",
-        "HEALTH_PENDING", "HEALTHY", "COMMITTED", "ROLLBACK_PENDING", "ROLLED_BACK", "FAILED"};
+        "HEALTH_PENDING", "HEALTHY", "COMMITTING", "COMMITTED", "ROLLBACK_PENDING", "ROLLED_BACK", "FAILED"};
     check(data.is_object() && std::ranges::contains(names, data.at("state").get<std::string>()),
           "invalid OTA state");
     for (auto key : {"release", "previous_release", "candidate_label", "bundle_sha256", "updated"})
