@@ -13,4 +13,6 @@ struct Checks {
     json probe(const Path &boot,const std::string &expected,int retries,int wait) const;
 };
 int health_result(const json &report);
+Checks live_checks();
+int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,Args args);
 }

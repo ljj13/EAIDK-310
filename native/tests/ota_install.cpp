@@ -1,5 +1,6 @@
 #include "ota_auth.hpp"
 #include "ota_trial.hpp"
+#include "ota_health.hpp"
 #include "ota_bundle.hpp"
 #include "raw.h"
 #include <fcntl.h>
@@ -8,6 +9,24 @@
 
 namespace eaidk { int ota(Args); }
 static eaidk::Path image;
+static int health_checks,syncs;
+static std::string failure;
+extern "C" int __real_fsync(int);
+extern "C" ssize_t __real_write(int,const void *,size_t);
+extern "C" int __wrap_fsync(int fd) {
+    if (health_checks==2 && ++syncs==2) {
+        if (failure=="crash") _exit(73);
+        if (failure=="sync") {errno=EIO; return -1;}
+    }
+    return __real_fsync(fd);
+}
+extern "C" ssize_t __wrap_write(int fd,const void *data,size_t size) {
+    if (health_checks==2 && fd>2 && (failure=="space" || failure=="write")) {
+        errno=failure=="space"?ENOSPC:EIO;
+        return -1;
+    }
+    return __real_write(fd,data,size);
+}
 extern "C" raw_error __real_raw_execute_if(const raw_request *,const raw_snapshot *,raw_snapshot *);
 extern "C" raw_error __wrap_raw_execute_if(const raw_request *r,const raw_snapshot *expected,raw_snapshot *out) {
     auto request=*r;
@@ -24,12 +43,34 @@ bool arm_platform(const Settings &,const Path &,const Path &boot,const Path &) {
     return std::filesystem::is_regular_file(image);
 }
 bool idle_platform(const Path &boot) { return std::filesystem::exists(boot/"idle"); }
-Epoch current_epoch() { return {"fixture",1700000000,120}; }
+static Path fixture() {return image.parent_path();}
+Epoch current_epoch() { return {!image.empty() && std::filesystem::exists(fixture()/"cmdline")?"next":"fixture",1700000000,120}; }
+std::string running_cmdline() {return read_file(fixture()/"cmdline");}
+bool active_platform(const Path &boot) {
+    if (++health_checks==2 && std::filesystem::exists(boot/"fault")) failure=read_file(boot/"fault");
+    return std::filesystem::exists(boot/"active");
+}
+Checks live_checks() {
+    return {read_file(fixture()/"kernel"),[](const Path &){return true;},[](const Path &){return "[lz4]";},
+        [](std::vector<std::string> args,int){
+            std::string out="ok";
+            if (args.front()=="findmnt") out="rw,relatime";
+            if (args.front()=="systemctl") out=args.back()=="is-system-running"?"running":"active";
+            if (args.front()=="ip") out=args[1]=="-4"?"192.0.2.1/24":"2001:db8::1/64";
+            if (args.front()=="curl") out="204";
+            if (args.front()=="tailscale") {
+                out="100.64.0.1 eaidk-310 user linux -";
+                if (std::filesystem::exists(fixture()/"stop")) std::filesystem::remove(fixture()/"active");
+            }
+            return Result{std::filesystem::exists(fixture()/args.front())?1:0,Stop::exited,out,{}};
+        },[](int){}};
+}
 std::string physical_console() { return "/dev/ttyS2"; }
 Fd install_disk(const Path &boot,const Path &,const std::string &append) {
     if (stable_uuid(append)!="10000000-0000-4000-8000-000000000001") throw Conflict("UUID mismatch");
     return Fd(open((boot/"raw").c_str(),O_RDONLY|O_NOFOLLOW));
 }
+Fd trial_disk(const Path &boot,const Path &modules,const std::string &append) {return install_disk(boot,modules,append);}
 }
 int main(int argc,char **argv) try {
     if (argc==3 && std::string_view(argv[1])=="routes") {

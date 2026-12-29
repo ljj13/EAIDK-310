@@ -68,6 +68,53 @@ with tempfile.TemporaryDirectory() as tmp:
         (boot/'after-write').touch()
         run('arm', code=72)
         exercise(test, root, json.loads(meta.read_text()), uuid)
+        import runpy
+        encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-bootstate'))['raw_encode']
+        with raw.open('r+b') as disk:
+            disk.seek(0x7800*512)
+            disk.write(encode(80, 1, 1))
+        trial = raw.read_bytes()
+        initial = meta.read_bytes()
+        (boot/'kernel').write_text(release)
+        (boot/'cmdline').write_text(json.loads(initial)['candidate_identity']['parsed']['append'])
+        health = ('--json', 'health', '--expected-release', release, '--network-retries', '1')
+        run(*health, cmd=native, code=3)
+        run(*health, code=5)
+        (boot/'active').touch()
+        (boot/'stop').touch()
+        run(*health, code=5)
+        (boot/'stop').unlink()
+        (boot/'active').touch()
+        for key, code in [('ping', 7), ('dmesg', 6)]:
+            (boot/key).touch()
+            report = json.loads(run(*health, code=code))
+            assert report['critical_pass'] == (code == 7) and report['remote_pass'] == (code == 6)
+            (boot/key).unlink()
+        assert initial == meta.read_bytes()
+        fault = boot/'fault'
+        for mode in ('space', 'write'):
+            fault.write_text(mode)
+            assert not run(*health, code=1) and initial == meta.read_bytes()
+        fault.unlink()
+        assert json.loads(run(*health))['remote_pass']
+        verdict = json.loads(meta.read_text())
+        assert verdict['state'] == 'HEALTHY' and verdict['health_boot_id'] == 'next'
+        assert verdict['previous_state'] == 'ARMING'
+        (boot/'ping').touch()
+        run(*health, code=7)
+        revoked = json.loads(meta.read_text())
+        assert revoked['state'] == 'ARMED' and 'health_boot_id' not in revoked
+        (boot/'ping').unlink()
+        assert 'REMOTE_HEALTH=PASS' in run('health')
+        assert json.loads(meta.read_text())['previous_state'] == 'ARMED'
+        for mode, code in [('sync', 1), ('crash', 73)]:
+            fault.write_text(mode)
+            assert not run(*health, code=code)
+            assert (state/'.metadata-intent').exists() and json.loads(meta.read_text())['state'] == 'ARMED'
+            fault.unlink()
+            assert json.loads(run(*health))['critical_pass']
+            assert not (state/'.metadata-intent').exists() and json.loads(meta.read_text())['state'] == 'HEALTHY'
+        assert raw.read_bytes() == trial and conf.read_text() == menu
         sys.exit(0)
 
     def contract(ok, running=uuid):

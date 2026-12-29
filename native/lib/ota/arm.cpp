@@ -29,6 +29,7 @@ json successors(raw_snapshot s) {
     auto trial=advance(RAW_CANDIDATE);
     return {{"trial",trial},{"fallback",advance(RAW_ALTBOOT)}};
 }
+}
 raw_snapshot inspect_pair(int fd) {
     raw_snapshot s{};
     if (flock(fd,LOCK_SH|LOCK_NB) ||
@@ -38,7 +39,6 @@ raw_snapshot inspect_pair(int fd) {
         raw_select(&s.pair,s.sectors[0],RAW_SIZE,s.sectors[1],RAW_SIZE) ||
         s.pair.errors[0] || s.pair.errors[1]) throw Conflict("invalid or busy RAW pair");
     return s;
-}
 }
 
 Route boot_route(const json &state,const raw_snapshot &disk,const std::string &boot_id,
