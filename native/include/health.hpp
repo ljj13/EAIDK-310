@@ -27,6 +27,7 @@ struct Source {
     Json disk() const;
     Json status() const;
     Json boot() const;
+    Json storage() const;
     Json collect(std::string_view view) const;
 };
 }

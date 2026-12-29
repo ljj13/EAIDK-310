@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory() as tmp:
         scope[k] = str(root / k.lower())
     check('status')
     check('boot')
+    check('storage')
     join = os.path.join
     def isolated_join(base, *parts):
         return join(str(root / 'lib') if base == '/lib' else base, *parts)
@@ -107,3 +108,31 @@ with tempfile.TemporaryDirectory() as tmp:
     responses['systemd-analyze'] = (0,'Startup finished in 3s (kernel) + 7s (userspace) = 10s')
     check('status')
     check('boot')
+    dev = 'sys/class/mmc_host/mmc2/mmc2:0001/'
+    for k,v in dict(pre_eol_info='01', life_time='01 01', name='test', cid='1234').items():
+        put(dev+k,v)
+    put('sys/block/mmcblk2/size','65536')
+    (root/'sys/block/mmcblk2/device').symlink_to(root/dev)
+    put('etc/systemd/journald.conf','[Journal]\n#Ignored=yes\nStorage=auto')
+    put('etc/systemd/journald.conf.d/01.conf','Storage = volatile')
+    put('etc/systemd/journald.conf.d/02.conf','Storage=persistent\nSystemMaxUse=16M')
+    put('var/log/journal/test','data')
+    responses.update({
+        'mmc extcsd read /dev/mmcblk2': (0, 'PeakWriteTime: 20 ms\nCache Size [CACHE_SIZE] is 512 KiB\n'
+            'Secure Removal Type [S]: 0x00\nPre EOL information [P]: 01\nLife Time Estimation A [A]: 01\n'
+            'Life Time Estimation B [B]: 02\nSector Count [SEC_COUNT: 0x10000]'),
+        'du -sk '+str(root/'var/log'): (0,'32 /var/log'),
+        'du -sk '+str(root/'var/log/journal'): (1,'12 /var/log/journal'),
+        'journalctl --disk-usage': (0,'Archived and active journals take up 1.5 MiB in the file system.'),
+        'systemctl is-enabled fstrim.timer': (1,'disabled'),
+        'journalctl -u fstrim.service --no-pager -q -n 3 --output=short-iso': (0,'first\nlast\n'),
+    })
+    check('storage')
+    responses['mmc extcsd read /dev/mmcblk2'] = (0,'Sector Count [SEC_COUNT: malformed]')
+    responses['journalctl --disk-usage'] = (0,'take up 0B')
+    check('storage')
+    # Do not copy legacy glob-order dependence when boot0 has the same parent.
+    put('sys/block/mmcblk2boot0/size','8')
+    (root/'sys/block/mmcblk2boot0/device').symlink_to(root/dev)
+    actual = json.loads(subprocess.check_output([*sys.argv[1:],root,'storage'],timeout=8,input=b'{}'))
+    assert actual['emmc_sysfs']['block_dev']=='/dev/mmcblk2' and actual['emmc_sysfs']['sectors']==65536
