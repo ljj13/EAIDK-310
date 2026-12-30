@@ -6,6 +6,11 @@
 
 namespace eaidk {
 int wg(Args args) {
+    constexpr auto usage="Usage: sudo eaidk-wg status | cert-status | diagnose | benchmark [up|down] | recover | uninstall --yes | firewall apply|remove | policy guard|apply|remove|rollback\n";
+    if (args.size()==1 && (args.front()=="help" || args.front()=="--help" || args.front()=="-h")) {
+        std::cout<<usage;
+        return 0;
+    }
     require_root();
     // Serialize before reading the role: never recover from stale configuration
     // after uninstall. ExecStop firewall remove must still run during disable.
@@ -45,7 +50,7 @@ int wg(Args args) {
     if (args.size()==1 && args.front()=="diagnose") return monitor.diagnose(std::cout);
     if (!args.empty() && args.front()=="benchmark")
         return monitor.benchmark(args.subspan(1),std::cout,std::cerr);
-    std::cout<<"Usage: sudo eaidk-wg status | cert-status | diagnose | benchmark [up|down] | recover | uninstall --yes | firewall apply|remove | policy guard|apply|remove|rollback\n";
-    return args.size()==1 && (args.front()=="help" || args.front()=="--help" || args.front()=="-h") ? 0 : 2;
+    std::cout<<usage;
+    return 2;
 }
 }

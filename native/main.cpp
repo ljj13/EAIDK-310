@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include <nlohmann/json.hpp>
 #include <array>
 #include <exception>
 #include <cstdio>
@@ -30,11 +31,18 @@ int main(int argc, char **argv) try {
         if (!args.empty()) args = args.subspan(1);
         if (name == "help" || name == "--help" || name == "list") {
             if (!args.empty()) return 2;
-            if (name != "list") std::puts("Usage: eaidk help|version|list|APPLET [ARGS...]");
+            if (name != "list") std::puts("Usage: eaidk help | version [--json] | list | APPLET [ARGS...]\nFor applet usage: eaidk APPLET --help");
             for (auto cmd : commands) if (cmd.run) std::puts(cmd.name.data());
             return 0;
         }
         if (name == "version" || name == "--version") {
+            if (args.size()==1 && args.front()=="--json") {
+                auto features=nlohmann::json::array();
+                for (auto cmd:commands) if (cmd.run) features.push_back(cmd.name);
+                print_json({{"version",EAIDK_VERSION},{"profile",EAIDK_PROFILE},{"revision",EAIDK_REVISION},
+                            {"compiler",__VERSION__},{"applets",features},{"raw_abi",1}});
+                return 0;
+            }
             if (!args.empty()) return 2;
             std::puts("eaidk " EAIDK_VERSION " " EAIDK_PROFILE " " EAIDK_REVISION);
             return 0;

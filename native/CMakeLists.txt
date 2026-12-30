@@ -248,6 +248,8 @@ endforeach()
 foreach(cmd help version list)
   add_test(NAME ${cmd} COMMAND eaidk ${cmd})
 endforeach()
+add_test(NAME native-staging COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/staging.py"
+         "${EAIDK_PROFILE}" "${EAIDK_REVISION}" ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk>)
 add_test(NAME reject COMMAND eaidk unknown)
 set_tests_properties(reject PROPERTIES WILL_FAIL TRUE)
 add_executable(dispatch-test main.cpp tests/fixture.cpp)
