@@ -96,9 +96,13 @@ def test(root, binary, target):
         assert health() == data and not (root / 'foreign').exists()
         alias.unlink()
         alias.symlink_to('/eaidk')
-    (root / 'proc/self/exe').unlink()
-    assert health() == {'exit_code': 127}
-    print(binary, '10 CLI comparisons, 6 health handoffs, missing self rejected')
+    (root / 'etc/eaidk-wg/role').unlink()
+    assert health() == {'exit_code': 1}
+    # QEMU user-mode emulates /proc/self/exe even without this fixture link.
+    if not target:
+        (root / 'proc/self/exe').unlink()
+        assert health() == {'exit_code': 127}
+    print(binary, '10 CLI comparisons, 6 health handoffs, missing role rejected')
 
 
 for exe in (host, arm):
