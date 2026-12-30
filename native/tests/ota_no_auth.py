@@ -45,7 +45,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     timeout=10, capture_output=True)
                 assert before == fingerprint(root), (action, state, backend, release, p)
                 assert p.returncode in (2, 3, 4, 5), p
-                if action in ('arm', 'try', 'commit'):
-                    assert p.returncode == 3, p
+                assert p.returncode == 3, p
                 count += 1
     print(f'uid={os.geteuid()} {count} denied; no RAW, state or history changes')

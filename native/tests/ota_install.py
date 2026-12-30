@@ -9,7 +9,8 @@ import tempfile
 from payload import fixture, release, digest
 
 reconcile = sys.argv[1] == '--reconcile'
-routes = reconcile or sys.argv[1] == '--routes'
+rollback = sys.argv[1].removeprefix('--rollback-') if sys.argv[1].startswith('--rollback-') else ''
+routes = reconcile or rollback or sys.argv[1] == '--routes'
 if routes:
     del sys.argv[1]
 native = [*sys.argv[1:-1], 'ota']
@@ -88,6 +89,73 @@ with tempfile.TemporaryDirectory() as tmp:
         exercise(test, root, json.loads(meta.read_text()), uuid)
         import runpy
         encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-bootstate'))['raw_encode']
+        if rollback:
+            def pair(a,b):
+                data=bytearray(original)
+                for sector,record in [(0x6400,a),(0x7800,b)]:
+                    data[sector*512:(sector+1)*512]=encode(*record)
+                return data
+            a,b={
+                'cancel': ((79,0,1),(78,0,0)), 'trial': ((79,0,1),(80,1,1)),
+                'fallback': ((81,2,1),(80,1,1))}[rollback]
+            start=pair(a,b)
+            if a[0]>b[0]:
+                first=pair(a,(a[0]+1,0,0))
+                final=pair((a[0]+2,0,0),(a[0]+1,0,0))
+            else:
+                first=pair((b[0]+1,0,0),b)
+                final=pair((b[0]+1,0,0),(b[0]+2,0,0))
+            raw.write_bytes(start)
+            (boot/'kernel').write_text(release if rollback=='trial' else old)
+            cmdline=json.loads(meta.read_text())['candidate_identity']['parsed']['append'] if rollback=='trial' else f'root=UUID={uuid} rootwait'
+            (boot/'cmdline').write_text(cmdline)
+            if rollback=='cancel':
+                (boot/'same-boot').touch()
+            if rollback=='trial':
+                (boot/'idle').unlink()
+                (boot/'active').touch()
+            before=meta.read_bytes()
+            run('rollback',cmd=native,code=3)
+            if rollback!='cancel': run('rollback',code=3)
+            run('authorize-local','--stable',stable,'--candidate',release,'--bundle-sha256',sha)
+            (boot/'cmdline').write_text(cmdline.replace(uuid,uuid[:-1]+'2'))
+            run('rollback',code=3)
+            (boot/'cmdline').write_text(cmdline)
+            assert meta.read_bytes()==before and raw.read_bytes()==start
+            fault=boot/'rollback-fault'
+            for mode in ('space','write'):
+                fault.write_text(mode)
+                run('rollback',code=1)
+                assert meta.read_bytes()==before and raw.read_bytes()==start
+            fault.write_text('crash')
+            run('rollback',code=73)
+            assert (state/'.metadata-intent').exists() and raw.read_bytes()==start
+            fault.unlink()
+            (boot/'before-write').touch()
+            run('rollback',code=71)
+            pending=meta.read_bytes()
+            assert json.loads(pending)['state']=='ROLLBACK_PENDING' and raw.read_bytes()==start
+            (boot/'before-write').unlink()
+            (root/'allow-boot-mutation').unlink()
+            run('rollback',code=3)
+            (root/'allow-boot-mutation').touch()
+            raw.write_bytes(original)
+            run('rollback',code=5)
+            assert raw.read_bytes()==original and meta.read_bytes()==pending
+            raw.write_bytes(first)
+            run('rollback',code=72)
+            assert raw.read_bytes()==final and meta.read_bytes()==pending
+            assert 'rolled back via RawBootstateBackend' in run('rollback')
+            done=json.loads(meta.read_text())
+            assert done['state']=='ROLLED_BACK' and done['rollback_route']==rollback
+            run('rollback',code=5)
+            assert raw.read_bytes()==final and conf.read_text()==menu
+            meta.write_bytes(before)
+            raw.write_bytes(start)
+            (boot/'after-write').unlink()
+            run('rollback')
+            assert raw.read_bytes()==final and conf.read_text()==menu
+            sys.exit(0)
         with raw.open('r+b') as disk:
             disk.seek(0x7800*512)
             disk.write(encode(80, 1, 1))

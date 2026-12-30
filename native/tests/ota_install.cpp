@@ -9,11 +9,13 @@
 
 namespace eaidk { int ota(Args); }
 static eaidk::Path image;
+static eaidk::Path pending;
 static int health_checks,syncs;
 static std::string failure;
 extern "C" int __real_fsync(int);
 extern "C" ssize_t __real_write(int,const void *,size_t);
 extern "C" int __wrap_fsync(int fd) {
+    if (failure=="rollback-crash" && !access(pending.c_str(),F_OK)) _exit(73);
     if (health_checks==2 && ++syncs==2) {
         if (failure=="crash") _exit(73);
         if (failure=="sync") {errno=EIO; return -1;}
@@ -21,8 +23,9 @@ extern "C" int __wrap_fsync(int fd) {
     return __real_fsync(fd);
 }
 extern "C" ssize_t __wrap_write(int fd,const void *data,size_t size) {
-    if (health_checks==2 && fd>2 && (failure=="space" || failure=="write")) {
-        errno=failure=="space"?ENOSPC:EIO;
+    if (fd>2 && ((health_checks==2 && (failure=="space" || failure=="write")) ||
+        failure=="rollback-space" || failure=="rollback-write")) {
+        errno=failure.ends_with("space")?ENOSPC:EIO;
         return -1;
     }
     return __real_write(fd,data,size);
@@ -38,13 +41,16 @@ extern "C" raw_error __wrap_raw_execute_if(const raw_request *r,const raw_snapsh
     return rc;
 }
 namespace eaidk::update {
-bool arm_platform(const Settings &,const Path &,const Path &boot,const Path &) {
+bool arm_platform(const Settings &,const Path &dir,const Path &boot,const Path &) {
+    pending=dir/".metadata-intent";
     image=boot/"raw";
+    if (std::filesystem::exists(boot/"rollback-fault")) failure="rollback-"+read_file(boot/"rollback-fault");
     return std::filesystem::is_regular_file(image);
 }
 bool idle_platform(const Path &boot) { return std::filesystem::exists(boot/"idle"); }
 static Path fixture() {return image.parent_path();}
 Epoch current_epoch() {
+    if (!image.empty() && std::filesystem::exists(fixture()/"same-boot")) return {"fixture",1700000000,120};
     if (!image.empty() && std::filesystem::exists(fixture()/"reboot")) return {"normal",1700001000,45};
     if (!image.empty() && std::filesystem::exists(fixture()/"expired")) return {"next",1700000900,1020};
     return {!image.empty() && std::filesystem::exists(fixture()/"cmdline")?"next":"fixture",1700000000,120};

@@ -52,6 +52,87 @@ unsigned position(raw_snapshot trial,const raw_snapshot &live,const json &expect
 }
 }
 
+// Cancellation, trial rejection and firmware fallback share clear checkpoints.
+// No rollback may publish a menu or silently undo a promotion.
+int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) try {
+    try { if (!arm_platform(opts,dir,boot,modules)) return 3; }
+    catch (const std::exception &) { return 3; }
+    Store store(dir);
+    auto state=store.read();
+    auto phase=state.at("state");
+    bool retry=phase=="ROLLBACK_PENDING";
+    if (!retry && phase!="ARMING" && phase!="ARMED" && phase!="HEALTH_PENDING" &&
+        phase!="HEALTHY" && phase!="FAILED") return 5;
+    auto path=storage::checked(boot,"extlinux/extlinux.conf");
+    auto text=read_file(path,65536);
+    auto menu=storage::parse_menu(text);
+    if (!authorized(opts,state,menu.selected)) return 3;
+    string append;
+    for (auto &[name,fields]:menu.entries) if (name==menu.selected) append=fields.at("APPEND");
+    auto uuid=stable_uuid(append);
+    auto epoch=current_epoch().boot;
+    if (epoch.empty() || state.at("backend")!="RawBootstateBackend" || state.at("arm_boot_id").get<string>().empty() ||
+        state.at("arm_candidate")!=state.at("candidate_identity") || state.contains("commit_intent")) return 5;
+    auto staged=state;
+    staged["state"]="STAGED";
+    auto candidate=verify_installed(dir,boot,modules,staged,uuid);
+    if (candidate.identity!=state.at("arm_candidate")) return 5;
+    (void)storage::inventory(boot,modules);
+    auto read=[&]{auto fd=trial_disk(boot,modules,append); return inspect_pair(fd.get());};
+    auto live=read();
+    auto start=retry?restore(state.at("rollback_intent").at("sectors")):live;
+    auto hash=fingerprint(start);
+    const auto &next=state.at("arm_successors");
+    string kind=state.at("arm_after")==hash?"cancel":next.at("trial")==hash?"trial":
+                next.at("fallback")==hash?"fallback":"";
+    if (kind.empty()) return 5;
+    const auto &chain=next.at(kind+"_clear");
+    auto step=position(start,live,chain);
+    auto origin=retry?state.at("rollback_intent").at("boot").get<string>():epoch;
+    json intent={{"kind",kind},{"boot",origin},{"sectors",sectors(start)},
+                 {"menu",digest(text.data(),text.size())}};
+    if (origin.empty() || (retry && state.at("rollback_intent")!=intent) ||
+        (origin!=epoch && !step) || (kind=="cancel")!=(state.at("arm_boot_id")==origin)) return 5;
+    auto evidence=state;
+    evidence["state"]="ARMED";
+    auto gate=[&](unsigned checkpoint){
+        candidate.verify();
+        auto kernel=live_checks().kernel,cmd=running_cmdline();
+        if (cmd.ends_with('\n')) cmd.pop_back();
+        if (origin!=epoch || kind=="cancel" || kind=="fallback") {
+            if (menu.selected!="rockchip-kernel-"+kernel || append!=cmd || cmd.contains("eaidk_ota_") || !idle_platform(boot)) return false;
+            if (kind=="fallback" && boot_route(evidence,start,origin,kernel,cmd,uuid)!=Route::fallback) return false;
+        } else if (boot_route(evidence,start,epoch,kernel,cmd,uuid)!=Route::trial ||
+                   (checkpoint<2 && !active_platform(boot))) return false;
+        return read_file(path,65536)==text && current_epoch().boot==epoch && !interrupted() && authorized(opts,state,menu.selected);
+    };
+    if (!gate(step)) return 3;
+    if (!retry) {
+        state["state"]="ROLLBACK_PENDING";
+        state["rollback_intent"]=intent;
+        store.publish(state,{{"release",state.at("release")},{"route",kind}});
+    }
+    if (step<2) {
+        if (!gate(step)) return 3;
+        raw_request request{"/dev/mmcblk2",RAW_CLEAR,true,true,nullptr,0};
+        raw_snapshot result{};
+        if (raw_execute_if(&request,&live,&result) || position(start,result,chain)!=2) return 1;
+    }
+    auto fd=trial_disk(boot,modules,append);
+    if (flock(fd.get(),LOCK_SH|LOCK_NB) || fsync(fd.get())) return 1;
+    auto final=inspect_pair(fd.get());
+    if (position(start,final,chain)!=2 || !gate(2)) return 1;
+    for (const auto &r:final.pair.records) if (r.upgrade || r.count) return 1;
+    state.erase("rollback_intent");
+    state["state"]="ROLLED_BACK";
+    state["previous_release"]=state.at("release");
+    state["bootstate"]=raw_description(final);
+    state["rollback_route"]=kind;
+    store.publish(state,{{"release",state.at("release")},{"route",kind},{"bootstate",state.at("bootstate")}});
+    std::cout<<"rolled back via RawBootstateBackend; bootstate cleared, stable extlinux entry is the boot default\n";
+    return std::cout.flush()?0:1;
+} catch (const Conflict &e) { log_error(e.what()); return 5; }
+
 int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) try {
     try { if (!arm_platform(opts,dir,boot,modules)) return 3; }
     catch (const std::exception &) { return 3; }
