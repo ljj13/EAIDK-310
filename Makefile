@@ -30,3 +30,32 @@ release-verify:
 reproduce:
 	./tools/release-kernel.sh $(VERSION) --clean && \
 	./tools/release-kernel.sh $(VERSION) --verify --resume
+
+# Native targets run unprivileged, from a Linux checkout. Each build also
+# runs its complete CTest suite; cross builds include the ABI gate.
+.PHONY: native-host native-arm64 native-rescue native-test native-sanitize native-package \
+        native-verify native-install-staging native-uninstall-staging
+native-host:
+	bash native/build.sh host Development
+
+native-arm64:
+	bash native/build.sh arm64 Full
+
+native-rescue:
+	bash native/build.sh arm64 Rescue
+
+native-test: native-host native-arm64 native-rescue
+
+native-sanitize:
+	bash native/build.sh host Development sanitize
+
+native-verify: native-test native-sanitize
+
+native-package: native-arm64
+	bash native/artifact.sh package
+
+native-install-staging: native-arm64
+	bash native/artifact.sh install
+
+native-uninstall-staging:
+	bash native/artifact.sh uninstall

@@ -8,6 +8,12 @@ case $target in host|arm64) ;; *) exit 2;; esac
 case $profile in Development|Full|Rescue) ;; *) exit 2;; esac
 export EAIDK_HOME=${EAIDK_HOME:-$HOME/eaidk310}
 out=$EAIDK_HOME/build/native/$target-$profile
+mode=${3:-normal}
+case $mode in
+    normal) ;;
+    sanitize) [[ $target-$profile == host-Development ]] || exit 2; out+=-sanitize ;;
+    *) exit 2 ;;
+esac
 mkdir -p "$out" "$EAIDK_HOME/cache"
 for d in . "$out" "$EAIDK_HOME/cache"; do
     [[ $(stat -fc %T "$d") == ext2/ext3 ]] || { echo "ext4 required: $d" >&2; exit 1; }
@@ -25,7 +31,10 @@ fi
 echo "741a6a32f61a14eaf9560ba1814b27da8e78fa3b9bed9e8867ab46316ddf3793  $pkg" | sha256sum -c -
 dpkg-deb -x "$pkg" "$out/headers"
 source tools/toolchain/env.sh
-options=()
+options=(-DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
+if [[ $mode == sanitize ]]; then
+    options+=(-DEAIDK_SANITIZE=ON)
+fi
 if [[ $target == arm64 ]]; then
     options+=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64
         -DCMAKE_OBJCOPY="$OBJCOPY" -DCMAKE_STRIP="$STRIP" -DCMAKE_READELF="$READELF"
@@ -41,6 +50,16 @@ revision=${EAIDK_REVISION:-$(git rev-parse HEAD)}
 cmake -S native -B "$out" -G Ninja -DEAIDK_PROFILE="$profile" -DEAIDK_REVISION="$revision" \
     -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_BUILD_TYPE=Release "${options[@]}"
 cmake --build "$out" -j "${JOBS:-4}"
+if [[ $mode == sanitize ]]; then
+    logs=$(mktemp -d "$out/sanitizer.XXXXXXXX")
+    export ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:log_path=$logs/asan"
+    export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$logs/ubsan"
+    # A subprocess expected to fail must not hide a sanitizer finding.
+    rc=0
+    ctest --test-dir "$out" --output-on-failure --timeout 120 || rc=$?
+    if ! rmdir "$logs"; then echo "Sanitizer diagnostics: $logs" >&2; exit 1; fi
+    exit "$rc"
+fi
 ctest --test-dir "$out" --output-on-failure --timeout 40
 if [[ $target == arm64 ]]; then
     python3 -B tools/toolchain/check-abi.py "$EAIDK_SYSROOT" "$out/eaidk"
