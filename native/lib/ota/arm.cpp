@@ -57,12 +57,16 @@ raw_snapshot inspect_pair(int fd) {
     return s;
 }
 
-Route boot_route(const json &state,const raw_snapshot &disk,const std::string &boot_id,
-                 const std::string &kernel,const std::string &cmdline,const std::string &mounted) try {
+static Route classify(const json *verified,const json &state,const raw_snapshot &disk,const std::string &boot_id,
+                      const std::string &kernel,const std::string &cmdline,const std::string &mounted) try {
     using std::string;
     const auto &phase=state.at("state");
     const auto &identity=state.at("candidate_identity");
     auto id=state.at("release").get<string>(),digest=state.at("bundle_sha256").get<string>();
+    bool same=identity.at("stable_default")=="rockchip-kernel-"+id;
+    if (verified) {
+        if (!same || kernel!=id || *verified!=identity || state.at("known_good")!=true) return Route::unknown;
+    } else if (same || state.contains("known_good")) return Route::unknown;
     if ((phase!="ARMING" && phase!="ARMED" && phase!="HEALTHY") ||
         boot_id.empty() || state.at("arm_boot_id").get<string>().empty() || state.at("arm_boot_id")==boot_id ||
         state.at("backend")!="RawBootstateBackend" || state.at("arm_candidate")!=identity ||
@@ -91,12 +95,28 @@ Route boot_route(const json &state,const raw_snapshot &disk,const std::string &b
     }
     if (stable_uuid(append)!=mounted || stable_uuid(base)!=mounted) return Route::unknown;
     const auto &next=state.at("arm_successors");
+    if (verified) {
+        if (injected || (current.count!=1 && current.count!=2)) return Route::unknown;
+        auto expected=current.count==1?append+" "+marker:append;
+        if (cmdline!=expected && cmdline!=expected+"\n") return Route::unknown;
+        if (next.at(current.count==1?"trial_clear":"fallback_clear")!=clear_chain(disk)) return Route::unknown;
+    }
     if (current.count==1 && next.at("trial")==fingerprint(disk) && kernel==id && markers==1 && !injected &&
         (phase!="HEALTHY" || state.at("health_boot_id")==boot_id)) return Route::trial;
-    if (current.count==2 && next.at("fallback")==fingerprint(disk) && !markers && kernel!=id &&
+    if (current.count==2 && next.at("fallback")==fingerprint(disk) && !markers && (verified || kernel!=id) &&
         storage::kernel_id(kernel) && identity.at("stable_default")=="rockchip-kernel-"+kernel) return Route::fallback;
     return Route::unknown;
 } catch (const std::exception &) { return Route::unknown; }
+
+Route boot_route(const json &state,const raw_snapshot &disk,const std::string &boot_id,
+                 const std::string &kernel,const std::string &cmdline,const std::string &mounted) {
+    return classify(nullptr,state,disk,boot_id,kernel,cmdline,mounted);
+}
+
+Route known_good_route(const json &verified,const json &state,const raw_snapshot &disk,const std::string &boot_id,
+                       const std::string &kernel,const std::string &cmdline,const std::string &mounted) {
+    return classify(&verified,state,disk,boot_id,kernel,cmdline,mounted);
+}
 
 int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) try {
     try { if (!arm_platform(opts,dir,boot,modules)) return 3; }

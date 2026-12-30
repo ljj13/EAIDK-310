@@ -53,6 +53,30 @@ def exercise(test, root, state, uuid):
     for change in (dict(state='STAGED'), dict(state='HEALTHY', health_boot_id='other'),
                    dict(arm_candidate={}), dict(bundle_sha256='0'*64), dict(backend='none')):
         add(state=state | change)
+    verified = state['candidate_identity'] | dict(stable_default='rockchip-kernel-'+state['release'])
+    same = state | dict(candidate_identity=verified, arm_candidate=verified, known_good=True)
+    def known(result='unknown', pair=trial, **changes):
+        add(result, pair, **(dict(state=same, verified=verified) | changes))
+    known('trial')
+    known('trial', state=same | dict(state='ARMED'))
+    known('trial', state=same | dict(state='HEALTHY', health_boot_id='next'))
+    known('fallback', fallback, cmd=base+'\n')
+    add(state=same)
+    add(state={k:v for k,v in same.items() if k!='known_good'})
+    known(state=state)
+    known(state=same | dict(known_good=False))
+    known(verified=verified | dict(conf_sha256='f'*64))
+    known(boot=state['arm_boot_id'])
+    known(kernel=stable)
+    known(pair=armed)
+    known(pair=trial[512:]+trial[:512])
+    known(pair=fallback)
+    known(pair=fallback, cmd=base+' debug')
+    known(pair=fallback, cmd=base, kernel=stable)
+    for arg in (base, cmd+marker, cmd+'debug', cmd.replace('rootwait','ro'), cmd.replace(marker,marker+'0')):
+        known(cmd=arg)
+    for key, pair, args in [('trial_clear',trial,cmd), ('fallback_clear',fallback,base)]:
+        known(pair=pair, cmd=args, state=same | dict(arm_successors=state['arm_successors'] | {key:[]}))
     path = root/'routes.json'
     path.write_text(json.dumps(cases))
     actual = subprocess.check_output([*test, 'routes', path], text=True, timeout=15).splitlines()

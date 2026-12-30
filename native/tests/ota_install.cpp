@@ -138,7 +138,9 @@ int main(int argc,char **argv) try {
             auto sectors=item.at("sectors").get<std::vector<uint8_t>>();
             if (sectors.size()!=sizeof disk.sectors) return 2;
             std::memcpy(disk.sectors,sectors.data(),sectors.size());
-            auto got=boot_route(item.at("state"),disk,item.at("boot"),item.at("kernel"),item.at("cmd"),item.at("uuid"));
+            auto got=item.contains("verified")?
+                known_good_route(item.at("verified"),item.at("state"),disk,item.at("boot"),item.at("kernel"),item.at("cmd"),item.at("uuid")):
+                boot_route(item.at("state"),disk,item.at("boot"),item.at("kernel"),item.at("cmd"),item.at("uuid"));
             std::cout<<(got==Route::trial?"trial":got==Route::fallback?"fallback":"unknown")<<'\n';
         }
         return 0;

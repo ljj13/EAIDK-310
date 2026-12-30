@@ -47,6 +47,16 @@ int main() {
     fs::create_hard_link(file,root/"link"); check(!valid()); fs::remove(root/"link");
     { auto held=lock(run/".auth.lock"); check(!valid() && authorize_local(opts,args)==3); }
     check(valid() && authorize_local(opts,{})==0 && !valid());
+    auto same=state;
+    same["candidate_identity"]["stable_default"]=promoted;
+    auto bound=[&]{return authorized(opts,same,promoted);}; // never use the promotion exception
+    check(!bound() && !authorize_local(opts,args) && !bound());
+    args[5]=promoted;
+    check(!authorize_local(opts,args) && bound() && !authorized(opts,state,promoted));
+    sample.boot="new-boot";
+    check(!bound() && !authorize_local(opts,args) && bound());
+    sample.uptime+=900;
+    check(!bound());
     fs::remove(file); fs::create_symlink(flag,file);
     check(!valid() && authorize_local(opts,args)==3 && read_file(flag).empty());
     fs::remove_all(root);
