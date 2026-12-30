@@ -8,7 +8,74 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota'))['cmd_offline_audit']
+oracle = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota'))
+legacy = oracle['cmd_offline_audit']
+
+
+def live():
+    meta = root / 'state.json'
+    kernel = boot / 'kernel'
+    kernel.write_text(stable)
+    extra = '6.18.54-eaidk310-zramfix1'
+    store = oracle['StateStore'](root)
+    count = 0
+
+    def check(valid, stricter=False):
+        nonlocal count
+        count += 1
+        try:
+            expected = oracle['kernel_inventory'](boot, modules, store, kernel.read_text())
+        except (OSError, ValueError):
+            assert not valid and not stricter
+        else:
+            assert valid or stricter
+        cmd = ['--json', 'audit'] if count % 2 else ['inventory']
+        p = subprocess.run([*sys.argv[1:-1], '--state-dir', root, '--boot-dir', boot,
+                            '--modules-dir', modules, *cmd], capture_output=True, timeout=15)
+        assert p.returncode == int(not valid), p
+        actual = json.loads(p.stdout)
+        if valid:
+            for key in ('boot', 'modules'):
+                space = actual['available_bytes'][key]
+                assert isinstance(space, int) and abs(space - expected['available_bytes'][key]) < 64 * 1024**2
+                expected['available_bytes'][key] = space
+            assert expected == actual, (expected, actual)
+        else:
+            assert actual['ok'] is False and actual['error'], actual
+
+    check(False)
+    for phase, release in [('COMMITTED', stable), ('STAGED', extra), ('ARMED', stable), ('ARMED', prev)]:
+        meta.write_text(json.dumps(dict(state=phase, release=release, previous_release=prev)))
+        check(phase != 'ARMED' or release == stable)
+    meta.write_text(json.dumps(dict(state='ARMED', release=stable)))
+    candidate.unlink()
+    check(False)
+    meta.write_text('{"state":"IDLE"}')
+    kernel.write_text(extra)
+    check(False)
+    tree = modules / extra
+    tree.mkdir()
+    (tree / 'modules.dep').write_text('driver.ko:\n')
+    (tree / 'driver.ko').write_bytes(b'driver')
+    check(True)
+    kernel.write_text('invalid')
+    check(False)
+    kernel.write_text(prev)
+    check(True)
+    pending = root / '.metadata-intent'
+    pending.touch()
+    check(False, True)
+    pending.unlink()
+    conf.write_text(good.replace(labels[0], ''))
+    check(False, True)
+    conf.write_text(good)
+    for data in ('{', '{"state":"BAD"}', '{"state":"IDLE","release":"../bad"}'):
+        meta.write_text(data)
+        check(False)
+    meta.unlink()
+    meta.symlink_to(kernel)
+    check(False)
+    print(count, 'inventory cases including two stricter refusals')
 
 
 def compare(valid):
@@ -63,6 +130,9 @@ with tempfile.TemporaryDirectory() as tmp:
     alias = labels[1].replace('rockchip-kernel-', 'experimental-')
     good = '# test\nMENU TITLE Test\nTIMEOUT 20\n' + default + ''.join(labels) + alias
     conf.write_text(good)
+    if sys.argv[-1] == '--live':
+        live()
+        sys.exit(0)
     compare(True)
     for bad in (good + default, good + alias, good + 'INCLUDE file', good + 'APPEND second',
                 good + 'LABEL', good + 'LABEL empty', good.replace(default, 'DEFAULT missing\n'),

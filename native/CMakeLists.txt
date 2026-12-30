@@ -147,6 +147,9 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   add_test(NAME ota-offline COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/offline.py"
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk> ota audit-offline)
   set_tests_properties(ota-offline PROPERTIES RUN_SERIAL TRUE)
+  add_test(NAME ota-inventory COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/offline.py"
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test> --live)
+  set_tests_properties(ota-inventory PROPERTIES RUN_SERIAL TRUE)
   add_executable(ota-store-test tests/ota_store.cpp)
   target_link_libraries(ota-store-test PRIVATE ota-data)
   target_link_options(ota-store-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=renameat,--wrap=unlink)

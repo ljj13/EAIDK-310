@@ -62,6 +62,34 @@ json offline(const Path &root) {
     return inventory(boot,checked(lib,"modules"));
 }
 
+json live_inventory(const Path &boot,const Path &modules,const json &state,const std::string &running) {
+    ensure(kernel_id(running),"invalid running kernel");
+    auto graph=inventory(boot,modules);
+    auto &roles=graph.at("protected");
+    auto &counts=graph.at("module_counts");
+    if (!counts.contains(running)) counts[running]=audit_modules(checked(modules,running));
+    // State-only releases can be staged rather than installed. Preserve Python reason order.
+    for (auto field:{"previous_release","release"}) {
+        if (!state.contains(field) || state.at(field).is_null()) continue;
+        auto id=state.at(field).get<std::string>();
+        ensure(kernel_id(id),"invalid OTA release");
+        if (!roles.contains(id)) roles[id]=json::array();
+        auto &why=roles.at(id);
+        why.insert(why.begin(),std::string("STATE:")+field);
+    }
+    if (!roles.contains(running)) roles[running]=json::array();
+    auto &why=roles.at(running);
+    why.insert(why.begin(),"RUNNING");
+    if (state.at("state")=="ARMED") {
+        auto &candidate=roles.at(state.at("release").get<std::string>());
+        ensure(std::find(candidate.begin(),candidate.end(),"CANDIDATE")!=candidate.end(),"armed candidate mismatch");
+        candidate.push_back("ARMED");
+    }
+    graph["running"]=running;
+    graph["state"]=state.at("state");
+    return graph;
+}
+
 json inventory(const Path &boot,const Path &modules) {
     auto dir=checked(boot,"extlinux");
     std::set<std::string> menus{"extlinux.conf"},installed;

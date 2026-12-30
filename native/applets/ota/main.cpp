@@ -127,6 +127,7 @@ int ota(Args args) {
     while (n<args.size() && args[n].starts_with('-')) {
         auto arg=args[n++];
         if (arg=="--help" || arg=="-h") {
+            std::puts("Installed kernels: [--modules-dir DIR] inventory | audit");
             std::puts("Trial: arm | try | commit | rollback (bound local authorization; does not reboot)");
             std::puts("Health: health [--expected-release ID] [--network-retries N] [--network-retry-wait SECONDS]");
             std::puts("Infrastructure: eaidk-ota install-trial-feed (root; enable only, never start)");
@@ -150,6 +151,23 @@ int ota(Args args) {
         return 0;
     }
     auto dir=query_path(opts,"--state-dir","EAIDK_OTA_STATE","/var/lib/eaidk-ota");
+    if (cmd=="inventory" || cmd=="audit") {
+        if (args.size()!=1) throw UsageError("unexpected inventory arguments");
+        json graph;
+        try {
+            auto state=snapshot(dir);
+            if (!fs::is_regular_file(fs::symlink_status(dir/"state.json")))
+                throw std::runtime_error("missing or unsafe OTA state");
+            graph=storage::live_inventory(query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),
+                query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules"),state,live_checks().kernel);
+            if (absent(dir/"state.json") || snapshot(dir)!=state) throw std::runtime_error("OTA state changed");
+        } catch (const std::exception &e) {
+            print_json({{"ok",false},{"error",e.what()}});
+            return 1;
+        }
+        print_json(graph);
+        return 0;
+    }
     if (cmd=="plan-install" && args.size()==2 && !args[1].starts_with('-'))
         return plan_query(dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),
             query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules"),string(args[1]),machine);
