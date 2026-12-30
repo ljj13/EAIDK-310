@@ -86,13 +86,38 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
     string kind=state.at("arm_after")==hash?"cancel":next.at("trial")==hash?"trial":
                 next.at("fallback")==hash?"fallback":"";
     if (kind.empty()) return 5;
-    const auto &chain=next.at(kind+"_clear");
-    auto step=position(start,live,chain);
     auto origin=retry?state.at("rollback_intent").at("boot").get<string>():epoch;
     json intent={{"kind",kind},{"boot",origin},{"sectors",sectors(start)},
                  {"menu",digest(text.data(),text.size())}};
     if (origin.empty() || (retry && state.at("rollback_intent")!=intent) ||
-        (origin!=epoch && !step) || (kind=="cancel")!=(state.at("arm_boot_id")==origin)) return 5;
+        (kind=="cancel")!=(state.at("arm_boot_id")==origin)) return 5;
+    // A reset before the first clear may have advanced the boot counter.
+    // Replay only the pinned firmware transitions, never infer from count alone.
+    bool advanced=false;
+    if (origin!=epoch && live.pair.records[live.pair.selected].upgrade) {
+        if (state.at("arm_boot_id")==epoch || kind=="fallback") return 5;
+        (void)position(start,start,next.at(kind+"_clear"));
+        for (unsigned n=0;n<2 && kind!="fallback";++n) {
+            raw_pair pair{};
+            if (raw_select(&pair,start.sectors[0],RAW_SIZE,start.sectors[1],RAW_SIZE) ||
+                pair.errors[0] || pair.errors[1]) return 5;
+            auto result=raw_simulate(&pair,RAW_BOOTLIMIT);
+            if (!result.stored || result.route!=(kind=="cancel"?RAW_CANDIDATE:RAW_ALTBOOT)) return 5;
+            raw_encode(start.sectors[pair.selected],&pair.records[pair.selected]);
+            kind=kind=="cancel"?"trial":"fallback";
+            if (next.at(kind)!=fingerprint(start)) return 5;
+            if (!std::memcmp(start.sectors,live.sectors,sizeof live.sectors)) {
+                advanced=true;
+                break;
+            }
+        }
+        if (!advanced) return 5;
+        origin=epoch;
+        intent.update(json{{"kind",kind},{"boot",origin},{"sectors",sectors(start)}});
+    }
+    const auto &chain=next.at(kind+"_clear");
+    auto step=position(start,live,chain);
+    if (origin!=epoch && !step) return 5;
     auto evidence=state;
     evidence["state"]="ARMED";
     auto gate=[&](unsigned checkpoint){
@@ -107,7 +132,7 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
         return read_file(path,65536)==text && current_epoch().boot==epoch && !interrupted() && authorized(opts,state,menu.selected);
     };
     if (!gate(step)) return 3;
-    if (!retry) {
+    if (!retry || advanced) {
         state["state"]="ROLLBACK_PENDING";
         state["rollback_intent"]=intent;
         store.publish(state,{{"release",state.at("release")},{"route",kind}});

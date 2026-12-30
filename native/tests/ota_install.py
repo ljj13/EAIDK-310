@@ -155,6 +155,45 @@ with tempfile.TemporaryDirectory() as tmp:
             (boot/'after-write').unlink()
             run('rollback')
             assert raw.read_bytes()==final and conf.read_text()==menu
+            # Reboot after the first clear: boot the original stable menu.
+            meta.write_bytes(pending)
+            raw.write_bytes(first)
+            (boot/'same-boot').unlink(missing_ok=True)
+            (boot/'reboot').touch()
+            (boot/'idle').touch()
+            (boot/'active').unlink(missing_ok=True)
+            (boot/'kernel').write_text(old)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait')
+            run('rollback',code=3)
+            run('authorize-local','--stable',stable,'--candidate',release,'--bundle-sha256',sha)
+            run('rollback')
+            assert raw.read_bytes()==final and conf.read_text()==menu
+            # Reboot before first clear: only byte-exact successors are allowed.
+            meta.write_bytes(pending)
+            wrong=pair((83,2,1),(82,1,1))
+            raw.write_bytes(wrong)
+            run('rollback',code=5)
+            assert meta.read_bytes()==pending and raw.read_bytes()==wrong
+            if rollback!='fallback':
+                raw.write_bytes(pair((81,2,1),(80,1,1)))
+                (boot/'before-write').touch()
+                run('rollback',code=71)
+                assert json.loads(meta.read_text())['rollback_intent']['kind']=='fallback'
+                (boot/'before-write').unlink()
+                run('rollback')
+                assert raw.read_bytes()==pair((83,0,0),(82,0,0))
+            if rollback=='cancel':
+                meta.write_bytes(pending)
+                raw.write_bytes(pair((79,0,1),(80,1,1)))
+                run('rollback',code=3)
+                assert meta.read_bytes()==pending
+                (boot/'kernel').write_text(release)
+                (boot/'cmdline').write_text(json.loads(before)['candidate_identity']['parsed']['append'])
+                (boot/'active').touch()
+                (boot/'idle').unlink()
+                run('rollback')
+                assert raw.read_bytes()==pair((81,0,0),(82,0,0))
+            assert conf.read_text()==menu
             sys.exit(0)
         with raw.open('r+b') as disk:
             disk.seek(0x7800*512)
