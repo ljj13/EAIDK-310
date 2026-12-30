@@ -154,6 +154,8 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   target_link_options(ota-candidate-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=renameat)
   add_test(NAME ota-candidate COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_candidate.py"
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-candidate-test>)
+  add_test(NAME ota-known-good COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_known_good.py"
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-candidate-test>)
   add_executable(ota-auth-test tests/ota_auth.cpp)
   target_link_libraries(ota-auth-test PRIVATE ota-data)
   add_test(NAME ota-auth COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_auth.py"

@@ -94,6 +94,41 @@ storage::Payload staged_payload(const Path &dir,const json &state,const std::str
     return storage::verify_payload(tree);
 }
 
+json known_good_files(const Path &boot,const Path &modules,const Path &file,const Path &scratch,
+                      const json &state,const std::string &pin,const std::string &append,const std::string &uuid) {
+    const auto id=state.at("release").get<std::string>();
+    check(state.at("state")=="COMMITTED" && storage::kernel_id(id) && pin.size()==64 &&
+          state.at("bundle_sha256")==pin && stable_uuid(append)==uuid,"invalid known-good binding");
+    check_parents(scratch);
+    trusted(scratch,true);
+    storage::Archive archive(file,scratch);
+    check(archive.digest==pin,"known-good archive mismatch");
+    storage::Payload payload;
+    (void)verify_bundle(file,archive,id,&payload);
+    (void)install_boot(boot,archive.root,payload,true);
+    auto index=install_modules(modules,archive.root,payload,id,pin,true);
+    const auto &record=state.at("installed");
+    check(record.is_object() && record.size()==5 && record.at((modules/id).string())==index,"module record mismatch");
+    const auto label="rockchip-kernel-"+id;
+    json entry={{"label",label},{"APPEND",append}};
+    auto bind=[&](const char *key,const std::string &name) {
+        const auto &hash=payload.hashes.at(name);
+        const auto &saved=record.at((boot/name.substr(5)).string());
+        check(saved==hash || saved==hash+" (unchanged)","boot record mismatch");
+        entry[key]=name.substr(4);
+    };
+    bind("LINUX",payload.image);
+    bind("INITRD",payload.initrd);
+    bind("FDT",payload.dtb);
+    const auto stable=boot/"extlinux/extlinux.conf",trial=boot/"extlinux/extlinux-candidate.conf";
+    trusted(stable,false);
+    trusted(trial,false);
+    auto original=read_file(stable,65536);
+    auto identity=known_good_menu(boot,{{"current_default",label},{"extlinux_entry",entry}},id,pin,uuid,original);
+    check(record.at(trial.string())==identity.at("conf_sha256"),"trial record mismatch");
+    return identity;
+}
+
 json install_boot(const Path &boot,const Path &root,const storage::Payload &payload,bool verify_only) {
     check_parents(boot);
     for (auto &dir:{boot,boot/"dtb",boot/"dtb/rockchip",boot/"extlinux"}) trusted(dir,true);

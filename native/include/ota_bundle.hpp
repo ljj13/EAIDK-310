@@ -40,6 +40,9 @@ Candidate candidate(const Path &boot,const json &plan,const std::string &id,cons
 // Menu evidence only. Never authorizes a transition or publishes a file.
 json known_good_menu(const Path &boot,const json &plan,const std::string &id,const std::string &digest,
                      const std::string &running_uuid,const std::string &original);
+// Caller independently pins the bundle digest and supplies the live stable APPEND.
+json known_good_files(const Path &boot,const Path &modules,const Path &file,const Path &scratch,
+                      const json &state,const std::string &pin,const std::string &append,const std::string &uuid);
 int bundle_query(Args args,bool machine);
 Fd install_disk(const Path &boot,const Path &modules,const std::string &append);
 int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &modules);

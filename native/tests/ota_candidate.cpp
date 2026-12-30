@@ -21,6 +21,12 @@ int main(int argc,char **argv) {
         Path boot=argv[1];
         auto request=document(boot/"plan");
         auto action=std::string_view(argv[2]);
+        if (action=="files") {
+            auto base=boot.parent_path();
+            print_json(known_good_files(boot,base/"modules",base/"bundle.tar.zst",base/"scratch",
+                                        request.at("state"),request.at("pin"),request.at("append"),request.at("uuid")));
+            return 0;
+        }
         if (action=="known-good") {
             print_json(known_good_menu(boot,request,request.at("id"),request.at("hash"),request.at("uuid"),
                                        read_file(boot/"original")));
