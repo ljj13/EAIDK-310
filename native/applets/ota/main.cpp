@@ -129,7 +129,7 @@ int ota(Args args) {
         auto arg=args[n++];
         if (arg=="--help" || arg=="-h") {
             std::puts("Installed kernels: [--modules-dir DIR] inventory | audit");
-            std::puts("Staging preview: prune-staging [--keep N]");
+            std::puts("Staging cleanup: prune-staging [--keep N] [--yes] (default preview)");
             std::puts("Retirement: prune-kernels [RELEASE [--yes]] (default: preview)");
             std::puts("Trial: arm | try | commit | rollback (bound local authorization; does not reboot)");
             std::puts("Health: health [--expected-release ID] [--network-retries N] [--network-retry-wait SECONDS]");

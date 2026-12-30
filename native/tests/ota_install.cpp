@@ -25,6 +25,11 @@ extern "C" int __wrap_unlink(const char *path) {
 }
 extern "C" ssize_t __real_write(int,const void *,size_t);
 extern "C" int __wrap_fsync(int fd) {
+    if (failure=="prune-sync" && ++syncs==4) {errno=EIO; return -1;}
+    if (failure=="prune-partial" && std::filesystem::exists(pending) &&
+        std::filesystem::read_symlink("/proc/self/fd/"+std::to_string(fd)).filename()=="payload") _exit(75);
+    if (failure=="prune-history" && std::filesystem::exists(pending) &&
+        std::filesystem::read_symlink("/proc/self/fd/"+std::to_string(fd)).filename()=="history") _exit(76);
     if (failure=="retire-menu" && std::filesystem::equivalent("/proc/self/fd/"+std::to_string(fd),image.parent_path()/"extlinux")) {
         errno=EIO;
         return -1;
@@ -160,5 +165,9 @@ int main(int argc,char **argv) try {
     }
     std::vector<std::string_view> args(argv+1,argv+argc);
     if (args.size()>3 && args[2]=="--boot-dir") image=eaidk::Path(args[3])/"raw";
+    if (!image.empty() && std::filesystem::exists(image.parent_path()/"prune-fault")) {
+        pending=eaidk::Path(args[1])/".prune-intent";
+        failure=eaidk::read_file(image.parent_path()/"prune-fault");
+    }
     return eaidk::ota(args);
 } catch (const std::exception &e) { std::cerr<<e.what()<<'\n'; return 1; }

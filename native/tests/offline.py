@@ -12,6 +12,70 @@ oracle = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota
 legacy = oracle['cmd_offline_audit']
 
 
+def prune_write():
+    import os
+    import fcntl
+    import shutil
+    from unittest.mock import patch
+    (boot/'kernel').write_text(stable)
+    fault = boot/'prune-fault'
+    meta = root/'state.json'
+    staging = root/'staging'
+    pending = root/'.prune-intent'
+    state = json.dumps(dict(state='COMMITTED', release=stable, commit_boot_id='a'*36))
+    meta.write_text(state)
+    base = [*sys.argv[1:-1], '--state-dir', root, '--boot-dir', boot, '--modules-dir', modules, '--json', 'prune-staging']
+
+    def call(code, *args):
+        p = subprocess.run([*base, *args], capture_output=True, timeout=15)
+        assert p.returncode == code and meta.read_text() == state, (p, code)
+        if not code:
+            return json.loads(p.stdout)
+        assert not p.stdout
+
+    for count, (mode, rc) in enumerate([('rollback-space', 1), ('rollback-write', 1), ('prune-sync', 1),
+                                        ('prune-partial', 75), ('prune-history', 76)], 1):
+        for i, name in enumerate([stable, prev, rescue, 'keep', 'old', 'older']):
+            tree = staging/name
+            (tree/'payload').mkdir(parents=True, exist_ok=True)
+            (tree/'payload'/'blob').write_bytes(b'x'*(i+1))
+            os.utime(tree, (2000-i, 2000-i))
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp)
+            shutil.copytree(staging, copy/'staging')
+            (copy/'state.json').write_text(state)
+            opts = SimpleNamespace(state_dir=copy, boot_dir=boot, modules_dir=modules, yes=True, keep=1, json=True)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), patch.object(os, 'uname', return_value=SimpleNamespace(release=stable)):
+                assert oracle['cmd_prune_staging'](opts) == 0
+            expected = json.loads(output.getvalue())
+        fault.write_text(mode)
+        call(rc, '--yes')
+        fault.unlink()
+        if mode in ('prune-partial', 'prune-history'):
+            assert pending.exists() and not (staging/'old'/'payload'/'blob').exists()
+            call(1)
+            call(1, '--keep', '0', '--yes')
+            saved = pending.read_bytes()
+            pending.write_bytes(saved[:-1])
+            call(1, '--yes')
+            pending.write_bytes(saved)
+        if mode == 'prune-partial':
+            extra = staging/'old'/'payload'/'new'
+            extra.write_text('changed')
+            call(1, '--yes')
+            assert extra.exists()
+            extra.unlink()
+        with (root/'locks'/'eaidk-ota.lock').open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            call(1, '--yes')
+        assert call(0, '--yes') == expected
+        assert not pending.exists() and call(0, '--yes')['removed'] == 0
+        assert sorted(p.name for p in staging.iterdir()) == sorted([stable, prev, rescue, 'keep'])
+        events = list((root/'history').glob('*prune-staging.json'))
+        assert len(events) == count and all(json.loads(p.read_text())['removed'] == ['old', 'older'] for p in events)
+
+
 def prune():
     import os
     from unittest.mock import patch
@@ -264,6 +328,9 @@ with tempfile.TemporaryDirectory() as tmp:
     alias = labels[1].replace('rockchip-kernel-', 'experimental-')
     good = '# test\nMENU TITLE Test\nTIMEOUT 20\n' + default + ''.join(labels) + alias
     conf.write_text(good)
+    if sys.argv[-1] == '--prune-write':
+        prune_write()
+        sys.exit(0)
     if sys.argv[-1] == '--prune':
         prune()
         sys.exit(0)

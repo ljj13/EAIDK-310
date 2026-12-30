@@ -15,7 +15,8 @@ class Store {
     Fd guard;
     void finish();
 public:
-    explicit Store(const Path &root);
+    enum class Mode { normal, prune };
+    explicit Store(const Path &root,Mode mode=Mode::normal);
     json read() const { return snapshot(dir); }
     void publish(json next, json event);
 };

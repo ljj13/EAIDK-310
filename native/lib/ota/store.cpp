@@ -96,7 +96,11 @@ json snapshot(const Path &dir) {
     return data;
 }
 
-Store::Store(const Path &root) : dir(root), guard(acquire(root)) {
+Store::Store(const Path &root,Mode mode) : dir(root), guard(acquire(root)) {
+    if (present(dir/".prune-intent")) {
+        check(mode==Mode::prune && !present(dir/pending),"resume pending prune-staging first");
+        trusted(dir/".prune-intent",false);
+    }
     if (present(dir/pending)) finish();
     (void)read();
 }
