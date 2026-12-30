@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
-    if sys.argv[1]=='--preview':
+    if sys.argv[1] in ('--preview','--prepare'):
         test = sys.argv[2:]
         raw = boot/'raw'
         subprocess.run([*test,'image',raw],check=True)
@@ -91,6 +91,47 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert result['arm_before']==digest(encode(77,0,0)+encode(78,0,0))
                 assert result['arm_after']==digest(encode(79,0,1)+encode(78,0,0))
                 assert result['arm_successors']['trial']==digest(encode(79,0,1)+encode(80,1,1))
+        if sys.argv[1]=='--prepare':
+            fixed = [digest(p.read_bytes()) for p in (raw,stable,trial)]
+            def prepare(code):
+                p=subprocess.run([*test,'known-prepare',base,pin],capture_output=True,timeout=300)
+                assert p.returncode==code,p
+                assert [digest(path.read_bytes()) for path in (raw,stable,trial)]==fixed
+                assert not list(scratch.iterdir())
+                if not code:
+                    return json.loads(p.stdout)
+            prepare(1)
+            authorize(label)
+            fault=boot/'rollback-fault'
+            fault.write_text('crash')
+            prepare(73)
+            fault.unlink()
+            assert (folder/'.metadata-intent').is_file() and json.loads(meta.read_text())==state
+            # Metadata recovery is not a grant to continue after authorization expires.
+            (boot/'expired').touch()
+            prepare(1)
+            (boot/'expired').unlink()
+            saved=meta.read_bytes()
+            data=json.loads(saved)
+            assert data['state']=='ARMING' and data['known_good'] is True and data['committed_baseline']==state
+            assert data['candidate_identity']==data['arm_candidate']==identity
+            assert data['stable_menu_sha256']==digest(stable.read_bytes())
+            assert not (folder/'.metadata-intent').exists()
+            assert prepare(0)=={k:v for k,v in data.items() if k not in ('updated','previous_state')}
+            assert meta.read_bytes()==saved
+            if not real:
+                for key in ('arm_before','arm_after','arm_successors','arm_boot_id','stable_menu_sha256','arm_candidate'):
+                    meta.write_text(json.dumps(data|{key:'changed'}))
+                    prepare(1)
+                meta.write_text(json.dumps(data|{'committed_baseline':state|{'previous_release':'changed'}}))
+                prepare(1)
+                meta.write_bytes(saved)
+                stable.write_text(stable.read_text()+'\n')
+                fixed[1]=digest(stable.read_bytes())
+                prepare(1)
+            events=list((folder/'history').iterdir())
+            assert len(events)==1 and json.loads(events[0].read_text())['operation']=='known-good-prepare'
+            sys.exit(0)
         preview()
         authorize('obsolete')
         preview()

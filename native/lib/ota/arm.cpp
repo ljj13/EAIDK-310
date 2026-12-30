@@ -59,11 +59,13 @@ raw_snapshot inspect_pair(int fd) {
     return s;
 }
 
-json known_good_preview(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,
-                        const Path &file,const Path &scratch,const std::string &pin) {
+json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,
+                        const Path &file,const Path &scratch,const std::string &pin,Preparation action) {
     if (!arm_platform(opts,dir,boot,modules)) throw Conflict("not local OTA storage");
     Store store(dir);
-    auto state=store.read();
+    const auto saved=store.read();
+    bool retry=action==Preparation::persist && saved.at("state")=="ARMING" && saved.value("known_good",false);
+    const auto &state=retry?saved.at("committed_baseline"):saved;
     auto epoch=current_epoch().boot;
     // Same post-commit normal boot, lock, local binding and watchdog checks as retirement.
     auto fd=retirement_gate(opts,dir,boot,modules,state);
@@ -82,12 +84,31 @@ json known_good_preview(const Settings &opts,const Path &dir,const Path &boot,co
     auto identity=known_good_files(boot,modules,file,scratch,state,pin,append,stable_uuid(append));
     auto stable=identity.at("stable_default").get<std::string>();
     json binding={{"candidate_identity",identity},{"release",state.at("release")},{"bundle_sha256",pin}};
-    if (store.read()!=state || read_file(path,65536)!=original || running_cmdline()!=cmd ||
+    if (store.read()!=saved || read_file(path,65536)!=original || running_cmdline()!=cmd ||
         live_checks().kernel!=state.at("release").get<std::string>() || fingerprint(inspect_pair(fd.get()))!=fingerprint(before) ||
         !idle_platform(boot) || current_epoch().boot!=epoch || !authorized(opts,binding,stable) || interrupted())
         throw Conflict("known-good preflight changed or authorization expired");
-    return {{"candidate_identity",identity},{"arm_boot_id",epoch},{"arm_before",fingerprint(before)},
-            {"arm_after",fingerprint(next)},{"arm_successors",successors(next)}};
+    Sha256 menu,baseline;
+    auto serialized=state.dump();
+    baseline.update(serialized.data(),serialized.size());
+    menu.update(original.data(),original.size());
+    json intent={{"candidate_identity",identity},{"arm_boot_id",epoch},{"arm_before",fingerprint(before)},
+                 {"arm_after",fingerprint(next)},{"arm_successors",successors(next)},
+                 {"stable_menu_sha256",menu.finish()},{"baseline_sha256",baseline.finish()}};
+    if (action==Preparation::preview) return intent;
+    // Never inherit stale authorization, health or upgrade fields into this transaction.
+    intent.update(json{{"state","ARMING"},{"known_good",true},{"committed_baseline",state},
+                       {"arm_candidate",identity},{"backend","RawBootstateBackend"},
+                       {"release",state.at("release")},{"bundle_sha256",pin}});
+    if (!retry) store.publish(intent,{{"operation","known-good-prepare"},{"release",state.at("release")},
+                                     {"arm_before",intent.at("arm_before")},{"arm_after",intent.at("arm_after")}});
+    auto actual=store.read();
+    if (actual.at("previous_state")!="COMMITTED" || !actual.at("updated").is_string())
+        throw Conflict("missing known-good transition");
+    actual.erase("previous_state");
+    actual.erase("updated");
+    if (actual!=intent) throw Conflict("known-good intent diverged");
+    return intent;
 }
 
 static Route classify(const json *verified,const json &state,const raw_snapshot &disk,const std::string &boot_id,
@@ -157,7 +178,7 @@ int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &module
     Store store(dir);
     auto state=store.read();
     const auto phase=state.at("state");
-    if (phase!="STAGED" && phase!="ARMING" && phase!="ARMED") return 5;
+    if (state.contains("known_good") || (phase!="STAGED" && phase!="ARMING" && phase!="ARMED")) return 5;
     const auto path=storage::checked(boot,"extlinux/extlinux.conf");
     const auto original=read_file(path,65536);
     auto menu=storage::parse_menu(original);
