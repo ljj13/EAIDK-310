@@ -30,7 +30,9 @@ def test(root, binary, target):
         p.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy(path, p)
 
-    for lib in ['libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libstdc++.so.6', 'libssl.so.3', 'libcrypto.so.3', 'libz.so.1']:
+    runtime = ['libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libstdc++.so.6',
+               'libssl.so.3', 'libcrypto.so.3', 'libz.so.1', 'libzstd.so.1']
+    for lib in runtime:
         src = Path('/lib/x86_64-linux-gnu') / lib
         if lib in ('libgcc_s.so.1', 'libstdc++.so.6'):
             src = Path(os.environ['P14_HOST_LIB']) / lib
@@ -39,7 +41,7 @@ def test(root, binary, target):
     copy('/bin/dash', '/bin/sh')
     if target:
         libs = sysroot / 'usr/lib/aarch64-linux-gnu'
-        for lib in ['libc.so.6', 'libm.so.6', 'libgcc_s.so.1', 'libstdc++.so.6', 'libssl.so.3', 'libcrypto.so.3', 'libz.so.1', 'libzstd.so.1']:
+        for lib in runtime:
             copy(libs / lib, '/lib/aarch64-linux-gnu/' + lib)
         copy(libs / 'ld-linux-aarch64.so.1', '/lib/ld-linux-aarch64.so.1')
     copy(binary, '/eaidk')
@@ -62,6 +64,7 @@ def test(root, binary, target):
 
     def cli(*args):
         p = subprocess.run(['chroot', root, *args], timeout=20, capture_output=True, text=True)
+        assert p.returncode != 127, (args, p.stderr)
         return p.returncode, p.stdout
 
     def health():
