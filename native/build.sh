@@ -52,6 +52,7 @@ cmake -S native -B "$out" -G Ninja -DEAIDK_PROFILE="$profile" -DEAIDK_REVISION="
 cmake --build "$out" -j "${JOBS:-4}"
 if [[ $mode == sanitize ]]; then
     logs=$(mktemp -d "$out/sanitizer.XXXXXXXX")
+    export EAIDK_UBSAN_MARKER="$logs/ubsan.detected"
     export ASAN_OPTIONS="detect_leaks=1:halt_on_error=1:log_path=$logs/asan"
     export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:log_path=$logs/ubsan"
     # A subprocess expected to fail must not hide a sanitizer finding.
