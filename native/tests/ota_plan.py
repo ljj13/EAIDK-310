@@ -47,8 +47,34 @@ with tempfile.TemporaryDirectory() as tmp:
     conf.parent.mkdir(parents=True)
     conf.write_text(menu)
     kernel = release
-    subprocess.run(native+opts+['stage', fixture(root)], check=True)
+    archive = fixture(root)
+    stage = native+opts+['stage', archive]
+    subprocess.run(stage, check=True)
     staged = state/'staging'/kernel
+    metadata = state/'state.json'
+    original = json.loads(metadata.read_text())
+    for key, value, error in [('bundle_sha256', None, 'bundle binding'),
+                              ('manifest_sha256', 42, 'manifest binding'),
+                              ('manifest_sha256', None, 'original verified bundle')]:
+        historical = dict(original)
+        if value is None:
+            del historical[key]
+        else:
+            historical[key] = value
+        metadata.write_text(json.dumps(historical))
+        before = metadata.read_bytes()
+        p = subprocess.run(native+opts+['--json', 'plan-install', kernel], capture_output=True, text=True, timeout=15)
+        assert p.returncode == 1 and error in p.stderr and 'json.exception' not in p.stderr, p
+        assert metadata.read_bytes() == before
+    # Only a fresh verification of the original archive can bind this legacy tree.
+    module = next(staged.rglob('*.ko'))
+    saved = module.read_bytes()
+    module.write_bytes(saved+b'x')
+    assert subprocess.run(stage, timeout=15).returncode == 1 and metadata.read_bytes() == before
+    module.write_bytes(saved)
+    subprocess.run(stage, check=True, timeout=15)
+    rebound = json.loads(metadata.read_text())
+    assert all(rebound[k] == original[k] for k in ('manifest_sha256','bundle_sha256','release','state'))
     plan = compare()
     assert run(legacy, machine=False) == run(machine=False)
     assert plan['extlinux_entry']['FDT'].endswith('6.18.71-wifi3.dtb')

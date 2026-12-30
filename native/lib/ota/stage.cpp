@@ -76,10 +76,12 @@ storage::Payload staged_payload(const Path &dir,const json &state,const std::str
     check(storage::kernel_id(id) && state.at("state")=="STAGED" && state.at("release")==id,"not the staged release");
     auto root=dir/"staging"/id;
     trusted(root,true);
+    check(state.contains("bundle_sha256") && state.at("bundle_sha256").is_string(),"missing or invalid bundle binding");
     auto hash=state.at("bundle_sha256").get<std::string>();
     check(hash.size()==64 && hash.find_first_not_of("0123456789abcdef")==hash.npos &&
           read_file(root/".bundle.sha256",128)==hash+"\n","invalid bundle binding");
-    check(sha256(root/"manifest.json",4*1024*1024)==state.at("manifest_sha256").get<std::string>(),"manifest changed; restage required");
+    check(state.contains("manifest_sha256"),"legacy STAGED state lacks manifest_sha256; run stage with the original verified bundle");
+    check(state.at("manifest_sha256").is_string() && sha256(root/"manifest.json",4*1024*1024)==state.at("manifest_sha256").get<std::string>(),"invalid or changed manifest binding");
     storage::BundleTree tree{root,id,{}};
     size_t count=0;
     for (fs::recursive_directory_iterator it(root),end;it!=end;++it) {
