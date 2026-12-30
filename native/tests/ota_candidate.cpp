@@ -20,8 +20,13 @@ int main(int argc,char **argv) {
     try {
         Path boot=argv[1];
         auto request=document(boot/"plan");
-        auto c=candidate(boot,request,request.at("id"),request.at("hash"),request.at("uuid"),request.at("hang"));
         auto action=std::string_view(argv[2]);
+        if (action=="known-good") {
+            print_json(known_good_menu(boot,request,request.at("id"),request.at("hash"),request.at("uuid"),
+                                       read_file(boot/"original")));
+            return 0;
+        }
+        auto c=candidate(boot,request,request.at("id"),request.at("hash"),request.at("uuid"),request.at("hang"));
         if (action.starts_with("promote:")) {
             auto plan=promotion(c,read_file(boot/"original"));
             fail=std::stoi(std::string(action.substr(8)));

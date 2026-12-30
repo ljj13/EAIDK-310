@@ -40,6 +40,36 @@ with tempfile.TemporaryDirectory() as tmp:
             conf.unlink()
             invoke()
             invoke('verify')
+        label = plan['extlinux_entry']['label']
+        same = (f'default {label}\nlabel {label}\n' + ''.join(
+            f' {key} {val}\n' for key, val in plan['extlinux_entry'].items() if key != 'label'))
+        before = identity
+        identity = dict(before, stable_default=label)
+        stable.write_text(same)
+        (boot/'original').write_text(same)
+        (boot/'plan').write_text(json.dumps(dict(plan, current_default=label,
+            extlinux_entry=dict(plan['extlinux_entry'], note='informational'))))
+        invoke('known-good')
+        invoke(0, 1)  # ordinary upgrade must still reject same-version publication
+        for bad in (same.replace(dtb, 'variant.dtb'), same.replace('rootwait', 'ro'),
+                    same.replace('/Image-', '/Other-'), same.replace('/uInitrd-', '/old-'),
+                    same + 'label '+label+'-test\n APPEND root=/dev/other\n'):
+            stable.write_text(bad)
+            (boot/'original').write_text(bad)
+            invoke('known-good', 1)
+            assert stable.read_text() == bad and conf.read_bytes() == expected
+        stable.write_text(same)
+        invoke('known-good', 1)  # snapshot drift
+        (boot/'original').write_text(same)
+        for bad in (expected.replace(b' eaidk_ota_trial=', b' eaidk_ota_hang_test=1 eaidk_ota_trial='),
+                    expected.replace(digest[:12].encode(), b'abcdef012345'), expected+b'\n'):
+            conf.write_bytes(bad)
+            invoke('known-good', 1)
+            assert conf.read_bytes() == bad and stable.read_text() == same
+        identity = before
+        conf.write_bytes(expected)
+        stable.write_text(menu)
+        (boot/'plan').write_text(json.dumps(plan))
     for step in (1, 2, 3, 4, -1, -2, -3, -4):
         conf.write_bytes(b'old')
         invoke(step, 77 if step < 0 else 1)

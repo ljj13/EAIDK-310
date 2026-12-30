@@ -22,8 +22,8 @@ string mounted_uuid(const string &append) {
     return uuid;
 }
 
-Candidate candidate(const Path &boot,const json &plan,const string &id,const string &digest,
-                    const string &running_uuid,bool hang) {
+static Candidate render_menu(const Path &boot,const json &plan,const string &id,const string &digest,
+                             const string &running_uuid,bool hang) {
     const auto &entry=plan.at("extlinux_entry");
     auto stable=plan.at("current_default").get<string>();
     auto append=entry.at("APPEND").get<string>();
@@ -32,7 +32,7 @@ Candidate candidate(const Path &boot,const json &plan,const string &id,const str
     auto image="/Image-"+id,initrd="/uInitrd-"+id;
     check(storage::kernel_id(id) && digest.size()==64 && digest.find_first_not_of("0123456789abcdef")==digest.npos &&
           entry.at("LINUX")==image && entry.at("INITRD")==initrd && entry.at("label")=="rockchip-kernel-"+id &&
-          !stable.empty() && stable!=label && stable!="rockchip-kernel-"+id && stable_uuid(append)==running_uuid &&
+          !stable.empty() && stable!=label && stable_uuid(append)==running_uuid &&
           dtb.starts_with("/dtb/rockchip/") && dtb.ends_with(".dtb") && Path(dtb).parent_path()=="/dtb/rockchip");
     storage::checked(boot,dtb.substr(1));
     auto marker="eaidk_ota_trial="+id+"@"+digest.substr(0,12);
@@ -47,6 +47,35 @@ Candidate candidate(const Path &boot,const json &plan,const string &id,const str
     json parsed={{"label",label},{"linux",image},{"initrd",initrd},{"fdt",dtb},{"append",append},{"marker",marker}};
     return {path,text,{{"release",id},{"bundle_sha256",digest},{"backend","RAW_REDUNDANT"},{"marker",marker},
         {"conf",path.string()},{"conf_sha256",hash.finish()},{"stable_default",stable},{"parsed",parsed}}};
+}
+
+Candidate candidate(const Path &boot,const json &plan,const string &id,const string &digest,
+                    const string &running_uuid,bool hang) {
+    check(plan.at("current_default")!="rockchip-kernel-"+id);
+    return render_menu(boot,plan,id,digest,running_uuid,hang);
+}
+
+json known_good_menu(const Path &boot,const json &plan,const string &id,const string &digest,
+                     const string &running_uuid,const string &original) {
+    const auto path=storage::checked(boot,"extlinux/extlinux.conf");
+    check(read_file(path,65536)==original);
+    const auto menu=storage::parse_menu(original);
+    check(menu.selected=="rockchip-kernel-"+id && plan.at("current_default")==menu.selected);
+    auto expected=plan.at("extlinux_entry");
+    expected.erase("label");
+    expected.erase("note"); // informational, not a sysboot directive
+    bool found=false;
+    for (const auto &[label,fields]:menu.entries) {
+        check(label!=menu.selected+"-test");
+        if (label!=menu.selected) continue;
+        check(!found && fields.size()==4 && json(fields)==expected);
+        found=true;
+    }
+    check(found);
+    const auto trial=render_menu(boot,plan,id,digest,running_uuid,false);
+    trial.verify();
+    check(read_file(path,65536)==original && !interrupted());
+    return trial.identity;
 }
 
 void Candidate::verify() const {
