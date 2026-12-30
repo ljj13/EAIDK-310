@@ -129,6 +129,7 @@ int ota(Args args) {
         auto arg=args[n++];
         if (arg=="--help" || arg=="-h") {
             std::puts("Installed kernels: [--modules-dir DIR] inventory | audit");
+            std::puts("Staging preview: prune-staging [--keep N]");
             std::puts("Retirement: prune-kernels [RELEASE [--yes]] (default: preview)");
             std::puts("Trial: arm | try | commit | rollback (bound local authorization; does not reboot)");
             std::puts("Health: health [--expected-release ID] [--network-retries N] [--network-retry-wait SECONDS]");
@@ -153,6 +154,8 @@ int ota(Args args) {
         return 0;
     }
     auto dir=query_path(opts,"--state-dir","EAIDK_OTA_STATE","/var/lib/eaidk-ota");
+    if (cmd=="prune-staging") return prune_staging(dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),
+        query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules"),args.subspan(1),machine);
     if (cmd=="inventory" || cmd=="audit" || cmd=="prune-kernels") {
         if (cmd=="prune-kernels" && args.size()==3 && (args[1]=="--yes" || args[2]=="--yes")) {
             auto id=args[1]=="--yes"?args[2]:args[1];

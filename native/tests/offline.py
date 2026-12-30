@@ -12,6 +12,69 @@ oracle = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota
 legacy = oracle['cmd_offline_audit']
 
 
+def prune():
+    import os
+    from unittest.mock import patch
+    meta = root / 'state.json'
+    staging = root / 'staging'
+    (boot / 'kernel').write_text(stable)
+    stale = '6.18.54-eaidk310-zramfix1'
+    digest = 'ab'*32
+    count = 0
+
+    def check(keep=1, machine=True, stricter=False):
+        nonlocal count
+        count += 1
+        opts = SimpleNamespace(state_dir=root, boot_dir=boot, modules_dir=modules, yes=False, keep=keep, json=machine)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()), \
+             patch.object(os, 'uname', return_value=SimpleNamespace(release=(boot/'kernel').read_text())):
+            code = oracle['cmd_prune_staging'](opts)
+        cmd = [*sys.argv[1:-1], '--state-dir', root, '--boot-dir', boot, '--modules-dir', modules]
+        if machine:
+            cmd.append('--json')
+        cmd.append('prune-staging')
+        if keep != 1:
+            cmd.extend(['--keep', str(keep)])
+        before = {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in root.rglob('*')}
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        assert before == {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in root.rglob('*')}
+        assert p.returncode == (1 if stricter else code), (count, p, code)
+        if not code and not stricter:
+            decode = json.loads if machine else str
+            assert decode(p.stdout) == decode(output.getvalue()), (count, p, output.getvalue())
+
+    check()
+    staging.mkdir()
+    check()
+    for i, name in enumerate([stable, prev, stale, rescue, 'same-hash', 'candidate', 'a', 'b', '.scratch']):
+        tree = staging / name
+        tree.mkdir()
+        (tree/'file').write_bytes(b'x' * (10+i))
+        if name in (stable, 'same-hash'):
+            (tree/'.bundle.sha256').write_text(digest+'\n')
+        os.utime(tree, (1234, 1234))
+    data = dict(state='COMMITTED', release=stable, candidate_label='candidate', previous_release=stale, bundle_sha256=digest)
+    for epoch in [None, Path('/proc/sys/kernel/random/boot_id').read_text().strip(), 'a'*36]:
+        meta.write_text(json.dumps(dict(data, commit_boot_id=epoch)))
+        for keep in (0, 1, 10):
+            check(keep)
+            check(keep, False)
+    check(-1)
+    (boot/'kernel').write_text(prev)
+    check()
+    for phase in ('STAGED', 'ARMED', 'HEALTHY', 'IDLE'):
+        meta.write_text(json.dumps(dict(data, state=phase)))
+        check(0)
+    link = staging/'a'/'.bundle.sha256'
+    link.symlink_to(meta)
+    check(0)
+    link.unlink()
+    (staging/'a'/'nested').symlink_to(meta)
+    check(0, stricter=True)
+    print(count, 'staging previews / refusals')
+
+
 def retire():
     import shutil
     target = '6.18.54-eaidk310-zramfix1'
@@ -201,6 +264,9 @@ with tempfile.TemporaryDirectory() as tmp:
     alias = labels[1].replace('rockchip-kernel-', 'experimental-')
     good = '# test\nMENU TITLE Test\nTIMEOUT 20\n' + default + ''.join(labels) + alias
     conf.write_text(good)
+    if sys.argv[-1] == '--prune':
+        prune()
+        sys.exit(0)
     if sys.argv[-1] == '--retire':
         retire()
         sys.exit(0)

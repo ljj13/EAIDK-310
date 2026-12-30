@@ -4,6 +4,7 @@
 #include <set>
 
 namespace eaidk::update {
+int prune_staging(const Path &dir,const Path &boot,const Path &modules,Args args,bool machine);
 // Caller holds Store. Keep the returned shared media lock until publication completes.
 Fd retirement_gate(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,const json &state);
 json retire(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,const std::string &id);
