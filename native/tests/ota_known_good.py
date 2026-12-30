@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
-    if sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct','--health'):
+    if sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct','--health','--commit'):
         test = sys.argv[2:]
         raw = boot/'raw'
         subprocess.run([*test,'image',raw],check=True)
@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert not list(scratch.iterdir())
                 if not code:
                     return json.loads(p.stdout)
-            if sys.argv[1] in ('--arm','--arm-direct','--health'):
+            if sys.argv[1] in ('--arm','--arm-direct','--health','--commit'):
                 def arm(code):
                     return prepare(code,'known-arm')
                 authorize(label)
@@ -110,7 +110,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 original=raw.read_bytes()
                 assert original.count(encode(77,0,0))==1
                 armed=original.replace(encode(77,0,0),encode(79,0,1))
-                if sys.argv[1]=='--health':
+                if sys.argv[1] in ('--health','--commit'):
                     fixed[0]=digest(armed)
                     assert arm(0)['state']=='ARMED'
                     def health(code):
@@ -141,6 +141,46 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert result['state']=='HEALTHY' and result['health_boot_id']=='normal'
                     assert result['health_trial']==result['arm_successors']['trial']
                     assert result['committed_baseline']==state
+                    if sys.argv[1]=='--commit':
+                        def commit(code):
+                            p=subprocess.run([*test,'known-commit',base,pin],capture_output=True,timeout=300)
+                            assert p.returncode==code,p
+                            assert [digest(path.read_bytes()) for path in (raw,stable,trial)]==fixed
+                            assert not list(scratch.iterdir())
+                        commit(3)  # The previous boot's token is not valid here.
+                        authorize('obsolete')
+                        commit(3)
+                        authorize(label)
+                        if not real:
+                            (boot/'active').unlink()
+                            commit(5)
+                            (boot/'active').touch()
+                            assert json.loads(meta.read_bytes())==result
+                            (boot/'before-write').touch()
+                            commit(71)
+                            (boot/'before-write').unlink()
+                            assert json.loads(meta.read_bytes())['state']=='COMMITTING'
+                            partial=counted.replace(encode(79,0,1),encode(81,0,0))
+                            raw.write_bytes(partial)
+                            fixed[0]=digest(partial)
+                            authorize('obsolete')
+                            commit(3)
+                            authorize(label)
+                        cleared=counted.replace(encode(79,0,1),encode(81,0,0)).replace(encode(80,1,1),encode(82,0,0))
+                        fixed[0]=digest(cleared)
+                        if not real:
+                            (boot/'after-write').touch()
+                            commit(72)
+                            (boot/'before-write').touch()
+                            (boot/'active').unlink()
+                            assert json.loads(meta.read_bytes())['state']=='COMMITTING'
+                        commit(0)
+                        result=json.loads(meta.read_bytes())
+                        assert result['state']=='COMMITTED' and result['commit_boot_id']=='normal'
+                        assert result['candidate_identity']==identity and result['installed']==record
+                        assert result['promoted_default']==label and 'known_trial' not in result
+                        commit(5)
+                        sys.exit(0)
                     if not real:
                         (boot/'active').unlink()
                         health(5)

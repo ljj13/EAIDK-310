@@ -53,6 +53,72 @@ unsigned position(const raw_snapshot &initial,const raw_snapshot &live,const jso
 }
 }
 
+// A same-release trial never promotes or rotates any files. Retain the original
+// committed metadata and bind the new evidence to this particular trial boot.
+int known_commit(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,const KnownBundle &known) try {
+    if (!arm_platform(opts,dir,boot,modules)) return 3;
+    Store store(dir);
+    auto saved=store.read();
+    bool retry=saved.at("state")=="COMMITTING";
+    if ((!retry && saved.at("state")!="HEALTHY") || !saved.value("known_good",false) ||
+        saved.at("bundle_sha256")!=known.pin || saved.contains("commit_intent")) return 5;
+    auto verdict=saved;
+    verdict["state"]="HEALTHY";
+    auto baseline=saved.at("committed_baseline");
+    auto serialized=baseline.dump();
+    auto path=storage::checked(boot,"extlinux/extlinux.conf");
+    auto text=read_file(path,65536);
+    auto menu=storage::parse_menu(text);
+    if (baseline.contains("known_good") || baseline.at("release")!=saved.at("release") ||
+        baseline.at("promoted_default")!=menu.selected || digest(serialized.data(),serialized.size())!=saved.at("baseline_sha256").get<string>() ||
+        digest(text.data(),text.size())!=saved.at("stable_menu_sha256").get<string>()) return 5;
+    // Do not use the promotion exception in authorized(): stable never changed.
+    auto grant=[&]{return fresh_health(verdict,current_epoch()) && authorized(opts,verdict,menu.selected);};
+    if (!grant()) return 3;
+    string append;
+    for (auto &[name,fields]:menu.entries) if (name==menu.selected) append=fields.at("APPEND");
+    auto uuid=stable_uuid(append);
+    auto identity=known_good_files(boot,modules,known.file,known.scratch,baseline,known.pin,append,uuid);
+    const auto &chain=verdict.at("arm_successors").at("trial_clear");
+    auto fd=trial_disk(boot,modules,append);
+    if (flock(fd.get(),LOCK_SH|LOCK_NB)) return 5;
+    auto live=inspect_pair(fd.get());
+    auto trial=retry?restore(saved.at("known_trial")):live;
+    auto step=position(trial,live,chain);
+    auto gate=[&](bool feeding){
+        return !interrupted() && known_good_route(identity,verdict,trial,current_epoch().boot,live_checks().kernel,
+            running_cmdline(),uuid)==Route::trial && (!feeding || active_platform(boot)) &&
+            read_file(path,65536)==text && sha256(storage::checked(boot,"extlinux/extlinux-candidate.conf"),65536)==
+            identity.at("conf_sha256").get<string>() && store.read()==saved && grant() && !interrupted();
+    };
+    if (!gate(step<2)) return 5;
+    if (!retry) {
+        auto intent=saved;
+        intent["state"]="COMMITTING";
+        intent["known_trial"]=sectors(trial);
+        store.publish(intent,{{"operation","known-good-commit-intent"},{"release",saved.at("release")}});
+        saved=store.read();
+        if (saved.at("known_trial")!=sectors(trial) || saved.at("state")!="COMMITTING") return 5;
+    }
+    if (step<2) {
+        if (!gate(true) || flock(fd.get(),LOCK_UN)) return 3;
+        raw_request request{"/dev/mmcblk2",RAW_CLEAR,true,true,nullptr,0};
+        raw_snapshot result{};
+        if (raw_execute_if(&request,&live,&result) || position(trial,result,chain)!=2) return 1;
+    }
+    if (flock(fd.get(),LOCK_SH|LOCK_NB) || fsync(fd.get())) return 1;
+    auto final=inspect_pair(fd.get());
+    if (position(trial,final,chain)!=2 || !gate(false)) return 1;
+    for (const auto &r:final.pair.records) if (r.upgrade || r.count) return 1;
+    baseline["commit_boot_id"]=verdict.at("health_boot_id");
+    baseline["candidate_identity"]=identity;
+    baseline["bootstate"]=raw_description(final);
+    store.publish(baseline,{{"operation","known-good-commit"},{"release",baseline.at("release")},
+        {"commit_boot_id",baseline.at("commit_boot_id")},{"health_trial",verdict.at("health_trial")},
+        {"bootstate",baseline.at("bootstate")}});
+    return 0;
+} catch (const Conflict &e) { log_error(e.what()); return 5; }
+
 // Cancellation, trial rejection and firmware fallback share clear checkpoints.
 // No rollback may publish a menu or silently undo a promotion.
 int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) try {

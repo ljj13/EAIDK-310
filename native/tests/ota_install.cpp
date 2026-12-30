@@ -104,6 +104,12 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 Fd trial_disk(const Path &boot,const Path &modules,const std::string &append) {return install_disk(boot,modules,append);}
 }
 int main(int argc,char **argv) try {
+    if (argc==4 && std::string_view(argv[1])=="known-commit") {
+        eaidk::Path root(argv[2]);
+        eaidk::Settings opts={{"--config-dir",root.string()},{"--run-dir",(root/"run").string()}};
+        return eaidk::update::known_commit(opts,root/"state",root/"boot",root/"modules",
+            {root/"bundle.tar.zst",root/"scratch",argv[3]});
+    }
     if (argc==4 && std::string_view(argv[1])=="known-health") {
         eaidk::Path root(argv[2]);
         eaidk::update::KnownBundle known{root/"bundle.tar.zst",root/"scratch",argv[3]};
