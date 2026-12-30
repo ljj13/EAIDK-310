@@ -61,6 +61,9 @@ target_link_libraries(offline-test PRIVATE boot-files)
 add_test(NAME offline-menu COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/offline.py"
          ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:offline-test>)
 target_link_libraries(boot-files PUBLIC common)
+add_executable(parser-properties tests/parser_properties.cpp)
+target_link_libraries(parser-properties PRIVATE boot-files)
+add_test(NAME parser-properties COMMAND parser-properties)
 # Compare two live statvfs snapshots without parallel archive extraction.
 set_tests_properties(offline-menu PROPERTIES RUN_SERIAL TRUE)
 target_link_libraries(rescue-data PUBLIC boot-files)
