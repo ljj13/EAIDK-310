@@ -36,10 +36,12 @@ options. Do not relocate the installed tree: GCC embeds absolute paths.
 ```
 
 The C++ front end is GCC 16 but **both** headers and linked libstdc++ must
-come from Debian 14.2 for target userspace. Direct G++ defaults can import
+come from Debian 13's GCC 14.2 packages for target userspace. Direct G++ defaults can import
 `GLIBCXX_3.4.36`, absent on the board. Probe tests include that rejection.
 The ELF check tests strong imports against the transitive library set, not
 every possible runtime code path. Execute tests with QEMU as well. Never
 source the cross environment globally or assume `sudo` preserves PATH or
 LD_LIBRARY_PATH. Do not pass userspace flags to Linux or U-Boot. This
-toolchain is not yet authorized as a replacement for historical builds.
+toolchain is the default for [native utilities](../../docs/native.md), not
+a replacement for the historical kernel profile. The release engine accepts
+an explicit `--toolchain-profile gnu16`; keep upstream language flags intact.
