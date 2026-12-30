@@ -1,0 +1,86 @@
+name: Native utilities
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - native/**
+      - tools/toolchain/**
+      - tools/eaidk-health
+      - tools/wireguard/**
+      - ota/**
+      - rescue/**
+      - Makefile
+      - .github/actions/gnu-arm64/**
+      - .github/workflows/native.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      sums: ${{ steps.bind.outputs.sums }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/gnu-arm64
+      - name: Development, Full and Rescue (RAW differential, OTA simulation, Cortex-A53 QEMU and ABI)
+        run: make native-test
+      - name: ASan, UBSan and leak checks
+        run: make native-sanitize
+      - name: Pack inactive Full candidate and bind SHA256SUMS to this job
+        id: bind
+        run: |
+          set -euo pipefail
+          export PACKAGE_DIR="$EAIDK_HOME/candidate"
+          bash native/artifact.sh package
+          echo "sums=$(sha256sum "$PACKAGE_DIR/SHA256SUMS" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        id: upload
+        with:
+          name: native-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.EAIDK_HOME }}/candidate/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+  readback:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: candidate
+      - name: Validate exact files, independent digest, revision and package identity
+        working-directory: candidate
+        env:
+          EXPECTED: ${{ needs.build.outputs.sums }}
+        run: |
+          set -euo pipefail
+          [[ $EXPECTED =~ ^[a-f0-9]{64}$ ]]
+          echo "$EXPECTED  SHA256SUMS" | sha256sum --strict -c -
+          python3 -I - <<'PY'
+          import json, os, pathlib, re
+          P = pathlib.Path
+          files = {'eaidk-native-candidate-arm64.tar.zst', 'eaidk-native-candidate_arm64.deb',
+                   'build.json', 'runtime.json', 'eaidk.debug', 'eaidk-trial-feed.debug'}
+          assert {p.name for p in P('.').iterdir()} == files | {'SHA256SUMS'}
+          assert all(p.is_file() and not p.is_symlink() for p in P('.').iterdir())
+          lines = P('SHA256SUMS').read_text().splitlines()
+          assert len(lines) == len(files)
+          assert {re.fullmatch(r'[0-9a-f]{64}  (.+)', s)[1] for s in lines} == files
+          info = json.loads(P('build.json').read_text())
+          assert info['revision'] == os.environ['GITHUB_SHA'] and info['profile'] == 'Full'
+          assert info['activation'] is False and info['prefix'] == '/opt/eaidk-native-candidate'
+          assert json.loads(P('runtime.json').read_text())['python'] is False
+          PY
+          sha256sum --strict -c SHA256SUMS
+          test "$(dpkg-deb -f *.deb Architecture)" = arm64
+          test "$(dpkg-deb -f *.deb Package)" = eaidk-native-candidate

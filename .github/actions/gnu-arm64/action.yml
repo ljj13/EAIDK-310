@@ -10,7 +10,7 @@ runs:
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends build-essential flex bison texinfo \
           libgmp-dev libmpfr-dev libmpc-dev libisl-dev zlib1g-dev curl python3 xz-utils \
-          qemu-user-static ninja-build cmake
+          qemu-user-static ninja-build cmake libssl-dev libzstd-dev zstd kmod fdisk e2fsprogs
     - name: Select isolated runner volume
       shell: bash
       run: |
@@ -18,20 +18,39 @@ runs:
         for parent in /mnt /var/tmp; do
           [[ $(findmnt -no FSTYPE -T "$parent") == ext4 ]] || continue
           (( $(df -B1 --output=avail "$parent" | tail -1) >= 17179869184 )) || continue
-          root=$(sudo mktemp -d "$parent/eaidk-gnu.XXXXXXXX")
+          # GCC embeds absolute sysroot and binutils paths. Never reuse a local tree.
+          root=$parent/eaidk-gnu-ci
+          sudo mkdir -m 700 "$root"
           sudo chown "$(id -u):$(id -g)" "$root"
           echo "EAIDK_HOME=$root" >> "$GITHUB_ENV"
           exit 0
         done
         df -hT
         exit 1
-    - name: Build pinned GNU releases and test against trixie
+    - uses: actions/cache/restore@v4
+      id: sdk
+      with:
+        path: |
+          ${{ env.EAIDK_HOME }}/toolchains
+          ${{ env.EAIDK_HOME }}/sysroots
+        key: gnu-noble-v1-${{ env.EAIDK_HOME }}-${{ hashFiles('tools/toolchain/**', '.github/actions/gnu-arm64/action.yml') }}
+    - name: Build pinned GNU releases
+      if: steps.sdk.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
         export JOBS=$(nproc)
         bash tools/toolchain/build-gnu.sh
-        bash tools/toolchain/probe.sh
+    - name: Verify compiler paths, capabilities and trixie ABI even on cache hits
+      shell: bash
+      run: bash tools/toolchain/probe.sh
+    - uses: actions/cache/save@v4
+      if: steps.sdk.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      with:
+        path: |
+          ${{ env.EAIDK_HOME }}/toolchains
+          ${{ env.EAIDK_HOME }}/sysroots
+        key: ${{ steps.sdk.outputs.cache-primary-key }}
     - name: Show failed build diagnostics
       if: failure()
       shell: bash
