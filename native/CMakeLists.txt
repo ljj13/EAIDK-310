@@ -12,6 +12,11 @@ endif()
 add_compile_options($<$<COMPILE_LANGUAGE:C>:-std=c23> $<$<COMPILE_LANGUAGE:CXX>:-std=c++23>
   -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Wformat=2 -Werror)
 add_compile_definitions(EAIDK_PROFILE="${EAIDK_PROFILE}" EAIDK_VERSION="${PROJECT_VERSION}" EAIDK_REVISION="${EAIDK_REVISION}")
+if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  add_compile_options(-g1 "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=native"
+    "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build" "-ffile-prefix-map=${CMAKE_SYSROOT}=sysroot")
+  add_link_options(-Wl,--build-id=sha1)
+endif()
 include_directories(include)
 include_directories(SYSTEM "${CMAKE_BINARY_DIR}/headers/usr/include")
 add_library(common STATIC lib/common/io.cpp lib/common/runtime.cpp lib/common/process.cpp)
@@ -211,6 +216,20 @@ target_link_libraries(raw PUBLIC z)
 add_library(feed-core OBJECT watchdog/feed.c)
 add_executable(eaidk-trial-feed watchdog/main.c $<TARGET_OBJECTS:feed-core>)
 target_link_libraries(eaidk-trial-feed PRIVATE raw)
+if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  # Finish the feeder before generating feed_payload.hpp. Stripping it at
+  # package time would invalidate the installer's byte-for-byte contract.
+  foreach(program eaidk-trial-feed eaidk)
+    add_custom_command(TARGET ${program} POST_BUILD
+      BYPRODUCTS "${CMAKE_BINARY_DIR}/${program}.debug"
+      COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug $<TARGET_FILE:${program}> ${program}.debug
+      COMMAND "${CMAKE_STRIP}" --strip-unneeded $<TARGET_FILE:${program}>
+      COMMAND "${CMAKE_OBJCOPY}" --add-gnu-debuglink=${program}.debug $<TARGET_FILE:${program}>
+      VERBATIM)
+  endforeach()
+  add_test(NAME split-symbols COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/symbols.py"
+           "${CMAKE_OBJCOPY}" "${CMAKE_READELF}" "${EAIDK_PROFILE}" $<TARGET_FILE:eaidk> $<TARGET_FILE:eaidk-trial-feed>)
+endif()
 add_executable(feed-test tests/feed.c $<TARGET_OBJECTS:feed-core>)
 target_link_libraries(feed-test PRIVATE raw)
 target_link_options(feed-test PRIVATE -Wl,--wrap=open,--wrap=read,--wrap=close,--wrap=write,--wrap=ioctl,--wrap=uname,--wrap=raw_execute,--wrap=clock_gettime,--wrap=clock_nanosleep,--wrap=pause,--wrap=getuid,--wrap=geteuid)
