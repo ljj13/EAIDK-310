@@ -25,6 +25,9 @@ int main(int argc, char **argv) try {
     for (int i = 1; i < argc; ++i) storage[static_cast<size_t>(i - 1)] = argv[i];
     auto args = Args(storage).first(static_cast<size_t>(argc - 1));
     std::string_view name(argv[0]);
+    // Restricted self-dispatch for health. Normal applet and role checks still apply.
+    if (name=="/proc/self/exe" && args.size()==2 && args[0]=="wg" && args[1]=="diagnose")
+        name="eaidk";
     name.remove_prefix(name.rfind('/') + 1);
     if (name == "eaidk") {
         name = args.empty() ? "help" : args.front();

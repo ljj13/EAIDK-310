@@ -90,10 +90,15 @@ def test(root, binary, target):
                 assert failure in old.stdout and 'secret' not in old.stdout
                 data = health()
                 assert data == dict(expected, exit_code=1), data
-    alias.unlink()
-    put('/usr/local/sbin/eaidk-wg', '#!/bin/sh\necho strict_process=true\n', 0o755)
+        alias.unlink()
+        assert health() == data
+        put('/usr/local/sbin/eaidk-wg', '#!/bin/sh\necho invoked >/foreign\necho strict_process=true\n', 0o755)
+        assert health() == data and not (root / 'foreign').exists()
+        alias.unlink()
+        alias.symlink_to('/eaidk')
+    (root / 'proc/self/exe').unlink()
     assert health() == {'exit_code': 127}
-    print(binary, '10 CLI comparisons, 2 health handoffs, foreign alias rejected')
+    print(binary, '10 CLI comparisons, 6 health handoffs, missing self rejected')
 
 
 for exe in (host, arm):

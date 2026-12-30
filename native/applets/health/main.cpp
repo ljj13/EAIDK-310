@@ -6,9 +6,9 @@ namespace eaidk {
 using namespace monitor;
 static Result execute(Words args, int timeout) {
     if (args.front()=="/usr/local/sbin/eaidk-wg") {
-        std::error_code ec;
-        if (!std::filesystem::equivalent(args.front(),"/proc/self/exe",ec)) return {127,Stop::exited,{},{}};
-        return run(args,std::chrono::seconds(timeout),512*1024);
+        // Never execute the public alias: during rollout it may still be a shell script.
+        if (args.size()!=2 || args[1]!="diagnose") return {127,Stop::exited,{},{}};
+        return run({"/proc/self/exe","wg","diagnose"},std::chrono::seconds(timeout),512*1024);
     }
     for (const char *dir : {"/usr/sbin/", "/usr/bin/"}) {
         string exe = dir + args.front();
