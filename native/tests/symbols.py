@@ -10,18 +10,24 @@ import zlib
 def check(objcopy, readelf, binary):
     debug = binary.with_suffix('.debug')
 
-    def sections(file):
-        text = subprocess.check_output([readelf, '-WSn', file], text=True, timeout=10)
-        ident, = re.findall(r'Build ID: ([0-9a-f]{40})\b', text)
-        return ident, set(re.findall(r'\[\s*\d+\]\s+(\.[^ ]+)', text))
-
-    ident, prod = sections(binary)
-    other, symbols = sections(debug)
-    if ident != other or not {'.debug_info', '.debug_line', '.symtab'} <= symbols:
+    text = subprocess.check_output([readelf, '-WSn', binary], text=True, timeout=10)
+    ident, = re.findall(r'Build ID: ([0-9a-f]{40})\b', text)
+    prod = set(re.findall(r'\[\s*\d+\]\s+(\.[^ ]+)', text))
+    # The separate debug ELF intentionally lacks PT_INTERP contents. Inspect
+    # its sections, not its program headers, with the matching GNU objdump.
+    objdump = readelf.removesuffix('readelf') + 'objdump'
+    table = subprocess.check_output([objdump, '-ht', debug], text=True, timeout=10)
+    symbols = set(re.findall(r'^\s*\d+\s+(\.\S+)\s+', table, re.M))
+    if not {'.debug_info', '.debug_line'} <= symbols or not re.search(r'\smain$', table, re.M):
         raise ValueError(f'missing or mismatched symbols for {binary}')
     if '.symtab' in prod or any(name.startswith('.debug') for name in prod):
         raise ValueError(f'unstripped {binary}')
     with tempfile.TemporaryDirectory() as tmp:
+        note = Path(tmp)/'note'
+        subprocess.run([objcopy, '--dump-section', f'.note.gnu.build-id={note}', debug,
+                        Path(tmp)/'debug-copy'], check=True, timeout=10)
+        if note.read_bytes() != bytes.fromhex('040000001400000003000000474e5500' + ident):
+            raise ValueError(f'mismatched debug ID for {binary}')
         link = Path(tmp)/'link'
         # Explicit output: never rewrite the input ELF when dumping sections.
         subprocess.run([objcopy, '--dump-section', f'.gnu_debuglink={link}', binary,
