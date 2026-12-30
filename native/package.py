@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -38,10 +39,26 @@ def version(exe, root):
     return json.loads(run('qemu-aarch64-static', '-cpu', 'cortex-a53', '-L', root, exe, 'version', '--json'))
 
 
+def check_flags(build):
+    entries = json.loads((build/'compile_commands.json').read_text())
+    flags = ['-mcpu=cortex-a53', '-Os', '-DNDEBUG', '-g1']
+    sources = set()
+    for entry in entries:
+        args = shlex.split(entry['command'])
+        require(all(flag in args for flag in flags), entry['file'])
+        require([a for a in args if a.startswith('-O')] == ['-Os'], entry['file'])
+        require([a for a in args if a.startswith(('-mcpu=', '-march=', '-mtune='))]
+                == ['-mcpu=cortex-a53'], entry['file'])
+        sources.add(Path(entry['file']).resolve())
+    require({NATIVE/'main.cpp', NATIVE/'watchdog/main.c', NATIVE/'lib/raw/codec.c'} <= sources, build)
+    return flags
+
+
 def package(build, revision, dest, epoch):
     require(os.geteuid() != 0 and re.fullmatch('[a-f0-9]{40}', revision), revision)
     for directory in (build, dest.parent, NATIVE):
         require(run('stat', '-fc', '%T', directory).strip() == 'ext2/ext3', directory)
+    flags = check_flags(build)
     root = Path(os.environ['EAIDK_SYSROOT'])
     canonical = (TOOLS/'trixie-arm64.json').read_text().replace('\n', '\r\n').encode()
     lock = hashlib.sha256(canonical).hexdigest()
@@ -76,7 +93,7 @@ def package(build, revision, dest, epoch):
                              'Linux procfs/sysfs, board devices, root and local authorization as applicable',
                              'Fixed production paths require separate activation; package does not activate']))
         write(out/'build.json', dict(**info, build_ids=ids, sysroot_sha256=lock, epoch=epoch,
-              prefix='/'+str(PREFIX), layout=manifest, cpu='cortex-a53', activation=False,
+              prefix='/'+str(PREFIX), layout=manifest, cpu='cortex-a53', activation=False, release_flags=flags,
               binutils=run(os.environ['LD'], '--version').splitlines()[0]))
         payload.chmod(0o755)
         tar = out/(NAME+'-arm64.tar.zst')
