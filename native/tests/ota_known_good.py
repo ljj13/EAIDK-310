@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
-    if sys.argv[1] in ('--preview','--prepare','--cancel'):
+    if sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct'):
         test = sys.argv[2:]
         raw = boot/'raw'
         subprocess.run([*test,'image',raw],check=True)
@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert result['arm_before']==digest(encode(77,0,0)+encode(78,0,0))
                 assert result['arm_after']==digest(encode(79,0,1)+encode(78,0,0))
                 assert result['arm_successors']['trial']==digest(encode(79,0,1)+encode(80,1,1))
-        if sys.argv[1] in ('--prepare','--cancel'):
+        if sys.argv[1]!='--preview':
             fixed = [digest(p.read_bytes()) for p in (raw,stable,trial)]
             def prepare(code,command='known-prepare'):
                 p=subprocess.run([*test,command,base,pin],capture_output=True,timeout=300)
@@ -100,6 +100,51 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert not list(scratch.iterdir())
                 if not code:
                     return json.loads(p.stdout)
+            if sys.argv[1] in ('--arm','--arm-direct'):
+                def arm(code):
+                    return prepare(code,'known-arm')
+                authorize(label)
+                arm(1)
+                prepare(0)
+                saved=meta.read_bytes()
+                original=raw.read_bytes()
+                assert original.count(encode(77,0,0))==1
+                armed=original.replace(encode(77,0,0),encode(79,0,1))
+                if sys.argv[1]=='--arm-direct':
+                    fixed[0]=digest(armed)
+                    assert arm(0)['state']=='ARMED'
+                    arm(1)
+                    events=[json.loads(p.read_text()) for p in (folder/'history').iterdir()]
+                    assert len(events)==2 and any(e['operation']=='known-good-arm' and not e['recovered'] for e in events)
+                    sys.exit(0)
+                if not real:
+                    for name in ('expired','before-write'):
+                        marker=boot/name
+                        marker.touch()
+                        arm(71 if name=='before-write' else 1)
+                        marker.unlink()
+                        assert meta.read_bytes()==saved
+                    meta.write_text(json.dumps(json.loads(saved)|{'arm_after':'changed'}))
+                    arm(1)
+                    meta.write_bytes(saved)
+                (boot/'after-write').touch()
+                fixed[0]=digest(armed)
+                arm(72)
+                assert meta.read_bytes()==saved
+                (boot/'after-write').unlink()
+                (boot/'before-write').touch()  # Acknowledgement must never write again.
+                prepare(1,'known-cancel')
+                (boot/'expired').touch()
+                arm(1)
+                (boot/'expired').unlink()
+                assert meta.read_bytes()==saved
+                result=arm(0)
+                assert result['state']=='ARMED' and result['previous_state']=='ARMING'
+                assert result['arm_after']==digest(encode(79,0,1)+encode(78,0,0))
+                arm(1)
+                events=[json.loads(p.read_text()) for p in (folder/'history').iterdir()]
+                assert len(events)==2 and any(e['operation']=='known-good-arm' and e['recovered'] for e in events)
+                sys.exit(0)
             if sys.argv[1]=='--cancel':
                 def cancel(code):
                     return prepare(code,'known-cancel')

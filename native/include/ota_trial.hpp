@@ -5,8 +5,8 @@
 namespace eaidk::update {
 // Evidence only: neither a health verdict nor authorization to clear RAW.
 enum class Route { unknown, trial, fallback };
-// Metadata only. No authorization or locks survive this call.
-enum class Preparation { preview, persist, cancel_unarmed };
+// Only arm_prepared may write RAW, and only from an existing durable intent.
+enum class Preparation { preview, persist, cancel_unarmed, arm_prepared };
 json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,
                         const Path &file,const Path &scratch,const std::string &pin,Preparation action);
 // Supply an independently revalidated menu identity, not a field from state.

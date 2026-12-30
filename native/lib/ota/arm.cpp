@@ -65,22 +65,43 @@ json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,co
     Store store(dir);
     const auto saved=store.read();
     const bool cancel=action==Preparation::cancel_unarmed;
+    const bool arm_now=action==Preparation::arm_prepared;
     bool retry=action!=Preparation::preview && saved.at("state")=="ARMING" && saved.value("known_good",false);
-    if (cancel && !retry) throw Conflict("no pending known-good preparation");
+    if ((cancel || arm_now) && !retry) throw Conflict("no pending known-good preparation");
     const auto &state=retry?saved.at("committed_baseline"):saved;
     auto epoch=current_epoch().boot;
-    // Same post-commit normal boot, lock, local binding and watchdog checks as retirement.
-    auto fd=retirement_gate(opts,dir,boot,modules,state);
-    auto before=inspect_pair(fd.get());
-    raw_step step{};
-    if (state.contains("known_good") || state.at("bundle_sha256")!=pin ||
-        raw_plan(&step,before.sectors[0],before.sectors[1],RAW_ARM,nullptr,0) || step.writes!=1)
-        throw Conflict("invalid known-good baseline");
-    auto next=before;
-    std::memcpy(next.sectors[step.target],step.bytes,RAW_SIZE);
     auto cmd=running_cmdline();
     auto append=cmd;
     if (append.ends_with('\n')) append.pop_back();
+    // A crash after the conditional write can leave ARMING with the exact armed
+    // pair. This branch may only acknowledge it, never write or plan another arm.
+    auto fd=[&]() -> Fd {
+        if (arm_now) {
+            auto disk=install_disk(boot,modules,append);
+            auto seen=inspect_pair(disk.get());
+            if (seen.pair.records[seen.pair.selected].upgrade) return disk;
+        }
+        return retirement_gate(opts,dir,boot,modules,state);
+    }();
+    auto before=inspect_pair(fd.get());
+    const auto &selected=before.pair.records[before.pair.selected];
+    const auto &other=before.pair.records[1-before.pair.selected];
+    const bool acknowledge=arm_now && selected.upgrade;
+    if (state.contains("known_good") || state.at("bundle_sha256")!=pin || selected.count || other.count || other.upgrade)
+        throw Conflict("invalid known-good baseline");
+    auto next=before;
+    if (acknowledge) {
+        if (saved.at("arm_after")!=fingerprint(before) || selected.sequence<=other.sequence ||
+            selected.sequence-other.sequence!=1 || state.at("state")!="COMMITTED" ||
+            state.at("commit_boot_id")==epoch || !idle_platform(boot) ||
+            !authorized(opts,saved,state.at("promoted_default").get<std::string>()))
+            throw Conflict("unexpected armed pair or stale authorization");
+    } else {
+        raw_step step{};
+        if (raw_plan(&step,before.sectors[0],before.sectors[1],RAW_ARM,nullptr,0) || step.writes!=1)
+            throw Conflict("cannot plan known-good arm");
+        std::memcpy(next.sectors[step.target],step.bytes,RAW_SIZE);
+    }
     auto path=storage::checked(boot,"extlinux/extlinux.conf");
     auto original=read_file(path,65536);
     auto identity=known_good_files(boot,modules,file,scratch,state,pin,append,stable_uuid(append));
@@ -98,6 +119,7 @@ json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,co
                  {"arm_after",fingerprint(next)},{"arm_successors",successors(next)},
                  {"stable_menu_sha256",menu.finish()},{"baseline_sha256",baseline.finish()}};
     if (action==Preparation::preview) return intent;
+    if (acknowledge) intent["arm_before"]=saved.at("arm_before");
     // Never inherit stale authorization, health or upgrade fields into this transaction.
     intent.update(json{{"state","ARMING"},{"known_good",true},{"committed_baseline",state},
                        {"arm_candidate",identity},{"backend","RawBootstateBackend"},
@@ -117,6 +139,32 @@ json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,co
         intent["arm_boot_id"]=started;
     }
     if (actual!=intent) throw Conflict("known-good intent diverged");
+    if (arm_now) {
+        auto gate=[&] {
+            auto bytes=read_file(storage::checked(boot,"extlinux/extlinux-candidate.conf"),65536);
+            Sha256 trial;
+            trial.update(bytes.data(),bytes.size());
+            return trial.finish()==identity.at("conf_sha256").get<std::string>() &&
+                   store.read()==saved && running_cmdline()==cmd && read_file(path,65536)==original &&
+                   idle_platform(boot) && current_epoch().boot==epoch && authorized(opts,binding,stable) && !interrupted();
+        };
+        if (!acknowledge) {
+            if (!gate() || flock(fd.get(),LOCK_UN)) throw Conflict("known-good arm gate changed");
+            raw_request request{"/dev/mmcblk2",RAW_ARM,true,true,nullptr,0};
+            raw_snapshot result{};
+            if (raw_execute_if(&request,&before,&result) || fingerprint(result)!=fingerprint(next))
+                throw Conflict("conditional known-good arm failed");
+        }
+        auto disk=install_disk(boot,modules,append);
+        if (flock(disk.get(),LOCK_SH|LOCK_NB) || fsync(disk.get())) throw Conflict("armed pair sync failed");
+        auto durable=inspect_pair(disk.get());
+        if (fingerprint(durable)!=fingerprint(next) || !gate()) throw Conflict("armed pair not acknowledged");
+        intent["state"]="ARMED";
+        intent["bootstate"]=raw_description(durable);
+        store.publish(intent,{{"operation","known-good-arm"},{"release",state.at("release")},
+                              {"recovered",acknowledge},{"bootstate",intent.at("bootstate")}});
+        return store.read();
+    }
     if (cancel) {
         if (fingerprint(inspect_pair(fd.get()))!=intent.at("arm_before").get<std::string>() ||
             !idle_platform(boot) || current_epoch().boot!=epoch || !authorized(opts,binding,stable) || interrupted())
