@@ -3,6 +3,8 @@
 #include "ota_bundle.hpp"
 #include "raw_json.hpp"
 #include "ota_trial.hpp"
+#include "ota_retire.hpp"
+#include "ota_health.hpp"
 #include <sstream>
 #include <cstring>
 #include <iostream>
@@ -55,6 +57,37 @@ raw_snapshot inspect_pair(int fd) {
         raw_select(&s.pair,s.sectors[0],RAW_SIZE,s.sectors[1],RAW_SIZE) ||
         s.pair.errors[0] || s.pair.errors[1]) throw Conflict("invalid or busy RAW pair");
     return s;
+}
+
+json known_good_preview(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,
+                        const Path &file,const Path &scratch,const std::string &pin) {
+    if (!arm_platform(opts,dir,boot,modules)) throw Conflict("not local OTA storage");
+    Store store(dir);
+    auto state=store.read();
+    auto epoch=current_epoch().boot;
+    // Same post-commit normal boot, lock, local binding and watchdog checks as retirement.
+    auto fd=retirement_gate(opts,dir,boot,modules,state);
+    auto before=inspect_pair(fd.get());
+    raw_step step{};
+    if (state.contains("known_good") || state.at("bundle_sha256")!=pin ||
+        raw_plan(&step,before.sectors[0],before.sectors[1],RAW_ARM,nullptr,0) || step.writes!=1)
+        throw Conflict("invalid known-good baseline");
+    auto next=before;
+    std::memcpy(next.sectors[step.target],step.bytes,RAW_SIZE);
+    auto cmd=running_cmdline();
+    auto append=cmd;
+    if (append.ends_with('\n')) append.pop_back();
+    auto path=storage::checked(boot,"extlinux/extlinux.conf");
+    auto original=read_file(path,65536);
+    auto identity=known_good_files(boot,modules,file,scratch,state,pin,append,stable_uuid(append));
+    auto stable=identity.at("stable_default").get<std::string>();
+    json binding={{"candidate_identity",identity},{"release",state.at("release")},{"bundle_sha256",pin}};
+    if (store.read()!=state || read_file(path,65536)!=original || running_cmdline()!=cmd ||
+        live_checks().kernel!=state.at("release").get<std::string>() || fingerprint(inspect_pair(fd.get()))!=fingerprint(before) ||
+        !idle_platform(boot) || current_epoch().boot!=epoch || !authorized(opts,binding,stable) || interrupted())
+        throw Conflict("known-good preflight changed or authorization expired");
+    return {{"candidate_identity",identity},{"arm_boot_id",epoch},{"arm_before",fingerprint(before)},
+            {"arm_after",fingerprint(next)},{"arm_successors",successors(next)}};
 }
 
 static Route classify(const json *verified,const json &state,const raw_snapshot &disk,const std::string &boot_id,

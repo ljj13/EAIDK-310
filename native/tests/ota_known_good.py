@@ -1,4 +1,5 @@
-"""Read-only same-release evidence: no staged state, no block device or authorization."""
+"""Same-release evidence with isolated files and optional link-time simulated console."""
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,64 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
+    if sys.argv[1]=='--preview':
+        test = sys.argv[2:]
+        raw = boot/'raw'
+        subprocess.run([*test,'image',raw],check=True)
+        (boot/'cmdline').write_text(append+'\n')
+        (boot/'kernel').write_text(release)
+        (boot/'idle').touch()
+        flag = base/'allow-boot-mutation'
+        flag.touch()
+        folder = base/'state'
+        folder.mkdir()
+        meta = folder/'state.json'
+        state.update(commit_boot_id='old',promoted_default=label,
+                     candidate_identity=dict(identity,stable_default='obsolete'))
+        meta.write_text(json.dumps(state))
+        encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-bootstate'))['raw_encode']
+        def authorize(stable_label):
+            subprocess.run([*test,'--state-dir',folder,'--boot-dir',boot,'--run-dir',base/'run',
+                            '--config-dir',base,'authorize-local','--candidate',release,'--bundle-sha256',pin,
+                            '--stable',stable_label],check=True)
+        def preview(code=1, value=pin):
+            def snapshot():
+                return [digest(p.read_bytes()) for p in (meta,raw,stable,trial)]
+            before = snapshot()
+            proc = subprocess.run([*test,'known-preview',base,value],capture_output=True,timeout=300)
+            assert proc.returncode==code,proc
+            assert before==snapshot() and not list(scratch.iterdir()) and not list((folder/'history').iterdir())
+            if not code:
+                result=json.loads(proc.stdout)
+                assert result['candidate_identity']==identity and result['arm_boot_id']=='next'
+                assert result['arm_before']==digest(encode(77,0,0)+encode(78,0,0))
+                assert result['arm_after']==digest(encode(79,0,1)+encode(78,0,0))
+                assert result['arm_successors']['trial']==digest(encode(79,0,1)+encode(80,1,1))
+        preview()
+        authorize('obsolete')
+        preview()
+        authorize(label)
+        preview(0)
+        if not real:
+            preview(value='0'*64)
+            for p in (raw,folder/'locks/eaidk-ota.lock'):
+                with p.open() as locked:
+                    fcntl.flock(locked,fcntl.LOCK_EX)
+                    preview()
+            for p in (flag,boot/'idle'):
+                p.unlink(); preview(); p.touch()
+            for p in (boot/'expired',boot/'same-boot'):
+                p.touch(); preview(); p.unlink()
+            for p,data in [(boot/'cmdline',append+' debug'),(boot/'kernel','other'),
+                           (meta,json.dumps(dict(state,commit_boot_id='next'))),
+                           (meta,json.dumps(dict(state,state='ARMING'))),
+                           (meta,json.dumps(dict(state,known_good=True)))]:
+                old=p.read_text(); p.write_text(data); preview(); p.write_text(old)
+            with raw.open('r+b') as f:
+                f.seek(0x6400*512); f.write(encode(79,0,1)); f.flush(); preview()
+                f.seek(0x6400*512); f.write(encode(77,0,0))
+            preview(0)
+        sys.exit(0)
     invoke(0)
     if not real:
         invoke(1, state=dict(state, state='STAGED'))
