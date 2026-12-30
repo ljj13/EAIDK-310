@@ -104,6 +104,11 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 Fd trial_disk(const Path &boot,const Path &modules,const std::string &append) {return install_disk(boot,modules,append);}
 }
 int main(int argc,char **argv) try {
+    if (argc==4 && std::string_view(argv[1])=="known-health") {
+        eaidk::Path root(argv[2]);
+        eaidk::update::KnownBundle known{root/"bundle.tar.zst",root/"scratch",argv[3]};
+        return eaidk::update::ota_health({{"--json",""}},root/"state",root/"boot",root/"modules",{},&known);
+    }
     if (argc==4 && (std::string_view(argv[1])=="known-preview" || std::string_view(argv[1])=="known-prepare" ||
                     std::string_view(argv[1])=="known-cancel" || std::string_view(argv[1])=="known-arm")) {
         using eaidk::update::Preparation;

@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
-    if sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct'):
+    if sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct','--health'):
         test = sys.argv[2:]
         raw = boot/'raw'
         subprocess.run([*test,'image',raw],check=True)
@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert not list(scratch.iterdir())
                 if not code:
                     return json.loads(p.stdout)
-            if sys.argv[1] in ('--arm','--arm-direct'):
+            if sys.argv[1] in ('--arm','--arm-direct','--health'):
                 def arm(code):
                     return prepare(code,'known-arm')
                 authorize(label)
@@ -110,6 +110,43 @@ with tempfile.TemporaryDirectory() as tmp:
                 original=raw.read_bytes()
                 assert original.count(encode(77,0,0))==1
                 armed=original.replace(encode(77,0,0),encode(79,0,1))
+                if sys.argv[1]=='--health':
+                    fixed[0]=digest(armed)
+                    assert arm(0)['state']=='ARMED'
+                    def health(code):
+                        return prepare(code,'known-health')
+                    (boot/'reboot').touch()
+                    (boot/'idle').unlink()
+                    (boot/'active').touch()
+                    counted=armed.replace(encode(78,0,0),encode(80,1,1))
+                    raw.write_bytes(counted)
+                    fixed[0]=digest(counted)
+                    if not real:
+                        health(5)  # Same uname without marker.
+                        saved=meta.read_bytes()
+                        meta.write_text(json.dumps(json.loads(saved)|{'baseline_sha256':'bad'}))
+                        health(5)
+                        meta.write_bytes(saved)
+                    (boot/'cmdline').write_text(identity['parsed']['append']+'\n')
+                    if not real:
+                        for name,code in [('dmesg',6),('ping',7),('stop',5)]:
+                            (boot/name).touch()
+                            health(code)
+                            (boot/name).unlink()
+                            assert meta.read_bytes()==saved
+                        (boot/'active').touch()
+                    report=health(0)
+                    assert report['critical_pass'] and report['remote_pass']
+                    result=json.loads(meta.read_bytes())
+                    assert result['state']=='HEALTHY' and result['health_boot_id']=='normal'
+                    assert result['health_trial']==result['arm_successors']['trial']
+                    assert result['committed_baseline']==state
+                    if not real:
+                        (boot/'active').unlink()
+                        health(5)
+                        result=json.loads(meta.read_bytes())
+                        assert result['state']=='ARMED' and not any(k.startswith('health_') for k in result)
+                    sys.exit(0)
                 if sys.argv[1]=='--arm-direct':
                     fixed[0]=digest(armed)
                     assert arm(0)['state']=='ARMED'

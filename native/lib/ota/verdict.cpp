@@ -35,7 +35,8 @@ bool fresh_health(const json &state,const Epoch &now) try {
         recent("health_epoch",now.wall) && recent("health_boottime",now.uptime);
 } catch (const json::exception &) { return false; }
 
-int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,Args args) try {
+int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,Args args,
+               const KnownBundle *known) try {
     auto parsed=parse(args,{}, {"--expected-release","--network-retries","--network-retry-wait"});
     if (!parsed.positional.empty()) throw UsageError("unexpected health argument");
     auto number=[&](const char *key,int fallback,int limit){
@@ -53,10 +54,13 @@ int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path 
     Store store(dir);
     auto state=store.read();
     auto phase=state.at("state");
+    if (state.contains("known_good")!=(known!=nullptr)) return 5;
+    if (known && (state.at("known_good")!=true || state.at("bundle_sha256")!=known->pin)) return 5;
     auto source=live_checks();
     auto probe=[&]{return source.probe(boot,parsed.named["--expected-release"],tries,wait);};
     bool machine=opts.contains("--json");
     if (phase!="ARMING" && phase!="ARMED" && phase!="HEALTHY") {
+        if (known) return 5;
         if (running_cmdline().contains("eaidk_ota_trial=") && phase!="COMMITTED") return 5;
         return show(probe(),machine);
     }
@@ -67,9 +71,24 @@ int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path 
     std::string append;
     for (auto &[name,fields]:menu.entries) if (name==menu.selected) append=fields.at("APPEND");
     auto uuid=stable_uuid(append);
-    auto gate=[&](int fd){
+    auto evidence=[&]() -> json {
+        if (!known) return nullptr;
+        const auto &baseline=state.at("committed_baseline");
+        auto text=baseline.dump();
+        Sha256 digest,menu_hash;
+        digest.update(text.data(),text.size());
+        menu_hash.update(original.data(),original.size());
+        if (baseline.contains("known_good") || baseline.at("release")!=state.at("release") ||
+            baseline.at("promoted_default")!=menu.selected || digest.finish()!=state.at("baseline_sha256").get<std::string>() ||
+            menu_hash.finish()!=state.at("stable_menu_sha256").get<std::string>()) throw Conflict("known-good baseline changed");
+        return known_good_files(boot,modules,known->file,known->scratch,baseline,known->pin,append,uuid);
+    };
+    auto gate=[&](int fd,const json &identity){
+        auto disk=inspect_pair(fd);
+        auto route=known?known_good_route(identity,state,disk,epoch,source.kernel,running_cmdline(),uuid):
+                         boot_route(state,disk,epoch,source.kernel,running_cmdline(),uuid);
         return !interrupted() && current_epoch().boot==epoch && read_file(path,65536)==original &&
-            boot_route(state,inspect_pair(fd),epoch,source.kernel,running_cmdline(),uuid)==Route::trial && active_platform(boot);
+            route==Route::trial && active_platform(boot);
     };
     // An interrupted recheck must not leave an older positive verdict eligible for commit.
     if (phase=="HEALTHY") {
@@ -78,21 +97,30 @@ int ota_health(const Settings &opts,const Path &dir,const Path &boot,const Path 
             state.erase(key);
         state["state"]="ARMED";
         store.publish(state,{{"release",state.at("release")},{"note","health recheck"}});
+        state=store.read();
     }
     {
+        auto verified=evidence();
         auto fd=trial_disk(boot,modules,append);
-        if (!gate(fd.get())) return 5;
+        if (!gate(fd.get(),verified)) return 5;
     }
     const auto start=current_epoch();
     if (start.boot!=epoch) return 5;
     auto report=probe();
     if (health_result(report)) return show(report,machine);
-    auto staged=state;
-    staged["state"]="STAGED";
-    auto candidate=verify_installed(dir,boot,modules,staged,uuid);
+    auto verified=evidence();
+    Candidate candidate;
+    if (!known) {
+        auto staged=state;
+        staged["state"]="STAGED";
+        candidate=verify_installed(dir,boot,modules,staged,uuid);
+    }
     auto fd=trial_disk(boot,modules,append);
-    if (!gate(fd.get()) || candidate.identity!=state.at("arm_candidate")) return 5;
-    candidate.verify();
+    if (!gate(fd.get(),verified) || store.read()!=state) return 5;
+    if (!known) {
+        if (candidate.identity!=state.at("arm_candidate")) return 5;
+        candidate.verify();
+    }
     if (interrupted()) return 1;
     state["state"]="HEALTHY";
     state["health_boot_id"]=epoch;
