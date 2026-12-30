@@ -73,7 +73,8 @@ int known_commit(const Settings &opts,const Path &dir,const Path &boot,const Pat
         baseline.at("promoted_default")!=menu.selected || digest(serialized.data(),serialized.size())!=saved.at("baseline_sha256").get<string>() ||
         digest(text.data(),text.size())!=saved.at("stable_menu_sha256").get<string>()) return 5;
     // Do not use the promotion exception in authorized(): stable never changed.
-    auto grant=[&]{return fresh_health(verdict,current_epoch()) && authorized(opts,verdict,menu.selected);};
+    const auto epoch=current_epoch();
+    auto grant=[&]{return current_epoch().boot==epoch.boot && authorized(opts,verdict,menu.selected);};
     if (!grant()) return 3;
     string append;
     for (auto &[name,fields]:menu.entries) if (name==menu.selected) append=fields.at("APPEND");
@@ -85,13 +86,48 @@ int known_commit(const Settings &opts,const Path &dir,const Path &boot,const Pat
     auto live=inspect_pair(fd.get());
     auto trial=retry?restore(saved.at("known_trial")):live;
     auto step=position(trial,live,chain);
+    const auto origin=verdict.at("health_boot_id").get<string>();
+    bool normal=origin!=epoch.boot;
+    bool renew=!fresh_health(verdict,epoch);
+    const auto id=verdict.at("release").get<string>();
+    if (renew) {
+        if (!retry || epoch.boot.empty() || epoch.boot==verdict.at("arm_boot_id").get<string>()) return 3;
+        for (auto key:{"health_epoch","health_boottime"}) {
+            const auto &n=verdict.at(key);
+            if (!n.is_number_unsigned() || n.get<uint64_t>()>INT64_MAX) return 5;
+        }
+        Epoch issued{origin,verdict.at("health_epoch").get<int64_t>(),verdict.at("health_boottime").get<int64_t>()};
+        if (!fresh_health(verdict,issued) || epoch.wall<issued.wall || (!normal && epoch.uptime<issued.uptime)) return 5;
+        if (normal) {
+            // Only a committed authority permits completion from a later normal boot.
+            const auto &authority=live.pair.records[live.pair.selected];
+            if (!step || authority.upgrade || authority.count ||
+                known_good_route(identity,verdict,trial,origin,id,identity.at("parsed").at("append").get<string>(),uuid)!=Route::trial)
+                return 5;
+        }
+    }
     auto gate=[&](bool feeding){
-        return !interrupted() && known_good_route(identity,verdict,trial,current_epoch().boot,live_checks().kernel,
-            running_cmdline(),uuid)==Route::trial && (!feeding || active_platform(boot)) &&
+        auto cmd=running_cmdline();
+        bool route=normal ? (cmd==append || cmd==append+"\n") && !cmd.contains("eaidk_ota_") &&
+            live_checks().kernel==id && idle_platform(boot) :
+            known_good_route(identity,verdict,trial,epoch.boot,live_checks().kernel,cmd,uuid)==Route::trial &&
+            (!feeding || active_platform(boot));
+        auto now=current_epoch();
+        bool recent=renew ? now.wall>=epoch.wall && now.wall-epoch.wall<900 && now.uptime>=epoch.uptime &&
+            now.uptime-epoch.uptime<900 : fresh_health(verdict,now);
+        return route && recent &&
             read_file(path,65536)==text && sha256(storage::checked(boot,"extlinux/extlinux-candidate.conf"),65536)==
             identity.at("conf_sha256").get<string>() && store.read()==saved && grant() && !interrupted();
     };
     if (!gate(step<2)) return 5;
+    json recovery=nullptr;
+    if (renew) {
+        if (!normal && step==2 && !idle_platform(boot)) return 5;
+        auto report=live_checks().probe(boot,id,1,0);
+        if (int rc=health_result(report)) return rc;
+        if (!gate(step<2) || (step==2 && !idle_platform(boot))) return 5;
+        recovery={{"boot_id",epoch.boot},{"normal",normal},{"step",step},{"health",report}};
+    }
     if (!retry) {
         auto intent=saved;
         intent["state"]="COMMITTING";
@@ -110,11 +146,12 @@ int known_commit(const Settings &opts,const Path &dir,const Path &boot,const Pat
     auto final=inspect_pair(fd.get());
     if (position(trial,final,chain)!=2 || !gate(false)) return 1;
     for (const auto &r:final.pair.records) if (r.upgrade || r.count) return 1;
-    baseline["commit_boot_id"]=verdict.at("health_boot_id");
+    baseline["commit_boot_id"]=epoch.boot;
     baseline["candidate_identity"]=identity;
     baseline["bootstate"]=raw_description(final);
     store.publish(baseline,{{"operation","known-good-commit"},{"release",baseline.at("release")},
         {"commit_boot_id",baseline.at("commit_boot_id")},{"health_trial",verdict.at("health_trial")},
+        {"trial_boot_id",origin},{"recovery",recovery},
         {"bootstate",baseline.at("bootstate")}});
     return 0;
 } catch (const Conflict &e) { log_error(e.what()); return 5; }

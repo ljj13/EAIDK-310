@@ -170,6 +170,10 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
            --health ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test>)
   add_test(NAME ota-known-commit COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_known_good.py"
            --commit ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test>)
+  foreach(mode later elapsed)
+    add_test(NAME ota-known-${mode} COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_known_good.py"
+             --${mode} ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test>)
+  endforeach()
   add_executable(ota-auth-test tests/ota_auth.cpp)
   target_link_libraries(ota-auth-test PRIVATE ota-data)
   add_test(NAME ota-auth COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_auth.py"

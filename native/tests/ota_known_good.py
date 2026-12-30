@@ -58,7 +58,8 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
-    if sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct','--health','--commit'):
+    recovery=sys.argv[1] in ('--elapsed','--later')
+    if recovery or sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct','--health','--commit'):
         test = sys.argv[2:]
         raw = boot/'raw'
         subprocess.run([*test,'image',raw],check=True)
@@ -100,7 +101,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert not list(scratch.iterdir())
                 if not code:
                     return json.loads(p.stdout)
-            if sys.argv[1] in ('--arm','--arm-direct','--health','--commit'):
+            if recovery or sys.argv[1] in ('--arm','--arm-direct','--health','--commit'):
                 def arm(code):
                     return prepare(code,'known-arm')
                 authorize(label)
@@ -110,7 +111,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 original=raw.read_bytes()
                 assert original.count(encode(77,0,0))==1
                 armed=original.replace(encode(77,0,0),encode(79,0,1))
-                if sys.argv[1] in ('--health','--commit'):
+                if recovery or sys.argv[1] in ('--health','--commit'):
                     fixed[0]=digest(armed)
                     assert arm(0)['state']=='ARMED'
                     def health(code):
@@ -141,7 +142,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert result['state']=='HEALTHY' and result['health_boot_id']=='normal'
                     assert result['health_trial']==result['arm_successors']['trial']
                     assert result['committed_baseline']==state
-                    if sys.argv[1]=='--commit':
+                    if recovery or sys.argv[1]=='--commit':
                         def commit(code):
                             p=subprocess.run([*test,'known-commit',base,pin],capture_output=True,timeout=300)
                             assert p.returncode==code,p
@@ -151,6 +152,40 @@ with tempfile.TemporaryDirectory() as tmp:
                         authorize('obsolete')
                         commit(3)
                         authorize(label)
+                        if recovery:
+                            later=sys.argv[1]=='--later'
+                            (boot/'before-write').touch()
+                            commit(71)
+                            (boot/'before-write').unlink()
+                            intent=meta.read_bytes()
+                            (boot/sys.argv[1][2:]).touch()
+                            commit(3)
+                            authorize(label)
+                            if later:
+                                (boot/'active').unlink()
+                                (boot/'cmdline').write_text(append+'\n')
+                                (boot/'idle').touch()
+                                commit(5)  # No committed authority yet.
+                                partial=counted.replace(encode(79,0,1),encode(81,0,0))
+                                raw.write_bytes(partial)
+                                fixed[0]=digest(partial)
+                                (boot/'idle').unlink()
+                                commit(5)
+                                (boot/'idle').touch()
+                            (boot/'ping').touch()
+                            commit(7)
+                            (boot/'ping').unlink()
+                            assert meta.read_bytes()==intent
+                            cleared=counted.replace(encode(79,0,1),encode(81,0,0)).replace(encode(80,1,1),encode(82,0,0))
+                            fixed[0]=digest(cleared)
+                            commit(0)
+                            result=json.loads(meta.read_bytes())
+                            assert result['state']=='COMMITTED' and result['commit_boot_id']==('later' if later else 'normal')
+                            events=[json.loads(p.read_text()) for p in (folder/'history').iterdir()]
+                            event,=[e for e in events if e.get('operation')=='known-good-commit']
+                            assert event['trial_boot_id']=='normal' and event['recovery']['normal']==later
+                            assert event['recovery']['health']['remote_pass'] is True
+                            sys.exit(0)
                         if not real:
                             (boot/'active').unlink()
                             commit(5)
