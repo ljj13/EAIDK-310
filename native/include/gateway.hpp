@@ -20,7 +20,7 @@ struct Monitor {
     const Certificate &cert;
     std::function<Result(const Command &,std::chrono::seconds)> exec;
     std::function<std::string(const Path &)> read;
-    std::string get(std::string_view key,std::string fallback) const;
+    std::string get(std::string_view key,const std::string &fallback) const;
     std::string iface() const;
     int status(std::ostream &out,int64_t now,const std::string &digest) const;
     int diagnose(std::ostream &out) const;

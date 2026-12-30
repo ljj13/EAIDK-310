@@ -35,7 +35,8 @@ raw_snapshot restore(const json &bytes) {
     return result;
 }
 // Only exact prefixes of this trial's clear operation may be resumed.
-unsigned position(raw_snapshot trial,const raw_snapshot &live,const json &expected) {
+unsigned position(const raw_snapshot &initial,const raw_snapshot &live,const json &expected) {
+    auto trial=initial; // Replay on a copy while retaining the initial evidence.
     unsigned found=3;
     json chain=json::array();
     for (unsigned i=0;i<=2;++i) {

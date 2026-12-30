@@ -96,7 +96,7 @@ int interactive(const Path &p) {
 }
 Volumes partitions(int disk) {
     check_gpt(disk);
-    auto part=[](std::string name,std::string start,std::string size) {
+    auto part=[](const std::string &name,const std::string &start,const std::string &size) {
         Path sys=Path("/sys/class/block/mmcblk2")/name;
         Path dev=Path("/dev")/name;
         check(read_file(sys/"dev",64)==number(dev)+"\n" && read_file(sys/"start",64)==start+"\n" &&

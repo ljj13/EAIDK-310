@@ -32,13 +32,13 @@ int main(int argc, char **argv) try {
         if (name == "help" || name == "--help" || name == "list") {
             if (!args.empty()) return 2;
             if (name != "list") std::puts("Usage: eaidk help | version [--json] | list | APPLET [ARGS...]\nFor applet usage: eaidk APPLET --help");
-            for (auto cmd : commands) if (cmd.run) std::puts(cmd.name.data());
+            for (const auto &cmd : commands) if (cmd.run) std::puts(cmd.name.data());
             return 0;
         }
         if (name == "version" || name == "--version") {
             if (args.size()==1 && args.front()=="--json") {
                 auto features=nlohmann::json::array();
-                for (auto cmd:commands) if (cmd.run) features.push_back(cmd.name);
+                for (const auto &cmd:commands) if (cmd.run) features.push_back(cmd.name);
                 print_json({{"version",EAIDK_VERSION},{"profile",EAIDK_PROFILE},{"revision",EAIDK_REVISION},
                             {"compiler",__VERSION__},{"applets",features},{"raw_abi",1}});
                 return 0;
@@ -49,7 +49,7 @@ int main(int argc, char **argv) try {
         }
     } else if (name.starts_with("eaidk-")) name.remove_prefix(6);
     else return 127;
-    for (auto cmd : commands) if (cmd.run && name == cmd.name) return cmd.run(args);
+    for (const auto &cmd : commands) if (cmd.run && name == cmd.name) return cmd.run(args);
     std::fputs("eaidk: unknown or disabled applet\n", stderr);
     return 127;
 } catch (const eaidk::UsageError &e) {

@@ -55,7 +55,7 @@ std::string average(const Result &ping) {
     return "unavailable";
 }
 }
-std::string Monitor::get(std::string_view key,std::string fallback) const {
+std::string Monitor::get(std::string_view key,const std::string &fallback) const {
     auto it=env.find(key);
     return it==env.end() || it->second.empty()?fallback:it->second;
 }

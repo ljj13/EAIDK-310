@@ -16,7 +16,8 @@ std::string fingerprint(const raw_snapshot &s) {
     sum.update(reinterpret_cast<const char *>(&s.sectors),sizeof s.sectors);
     return sum.finish();
 }
-json clear_chain(raw_snapshot disk) {
+json clear_chain(const raw_snapshot &initial) {
+    auto disk=initial; // Advance a private copy, never the observed sectors.
     json chain=json::array({fingerprint(disk)});
     for (unsigned remaining:{2u,1u}) {
         raw_step step{};

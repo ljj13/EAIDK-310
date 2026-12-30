@@ -11,7 +11,7 @@ namespace eaidk {
 namespace {
 using namespace std::chrono_literals;
 struct Pipe {
-    int ends[2];
+    int ends[2]{-1,-1};
     Fd reader, writer;
     Pipe() : reader(pipe2(ends, O_CLOEXEC) ? -1 : ends[0]), writer(ends[1]) {
         if (reader.get() <= 2 || fcntl(reader.get(), F_SETFL, O_NONBLOCK))

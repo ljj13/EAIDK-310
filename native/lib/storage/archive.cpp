@@ -22,7 +22,7 @@ class Stream {
     Fd file;
     Sha256 hash;
     std::unique_ptr<ZSTD_DCtx,decltype(&ZSTD_freeDCtx)> ctx{ZSTD_createDCtx(),ZSTD_freeDCtx};
-    std::array<char,65536> compressed,plain;
+    std::array<char,65536> compressed{},plain{};
     ZSTD_inBuffer input{compressed.data(),0,0};
     View pending;
     size_t remaining=384*mib,bytes=0;

@@ -31,7 +31,7 @@ std::vector<Path> children(const Path &root) {
     std::ranges::sort(paths);
     return paths;
 }
-string text(const json &row,const char *key,string fallback="None") {
+string text(const json &row,const char *key,const string &fallback="None") {
     if (!row.contains(key)) return fallback;
     const auto &v=row.at(key);
     if (v.is_null()) return "None";

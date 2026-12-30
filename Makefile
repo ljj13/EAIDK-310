@@ -49,7 +49,11 @@ native-test: native-host native-arm64 native-rescue
 native-sanitize:
 	bash native/build.sh host Development sanitize
 
-native-verify: native-test native-sanitize
+.PHONY: native-analyze
+native-analyze: native-host
+	$(PYTHON) -B native/analyze.py "$${EAIDK_HOME:-$$HOME/eaidk310}/build/native/host-Development"
+
+native-verify: native-test native-sanitize native-analyze
 
 native-package: native-arm64
 	bash native/artifact.sh package
