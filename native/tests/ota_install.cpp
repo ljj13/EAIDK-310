@@ -104,11 +104,13 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 Fd trial_disk(const Path &boot,const Path &modules,const std::string &append) {return install_disk(boot,modules,append);}
 }
 int main(int argc,char **argv) try {
-    if (argc==4 && (std::string_view(argv[1])=="known-preview" || std::string_view(argv[1])=="known-prepare")) {
+    if (argc==4 && (std::string_view(argv[1])=="known-preview" || std::string_view(argv[1])=="known-prepare" ||
+                    std::string_view(argv[1])=="known-cancel")) {
         using eaidk::update::Preparation;
         eaidk::Path root(argv[2]);
         eaidk::Settings opts={{"--config-dir",root.string()},{"--run-dir",(root/"run").string()}};
         auto action=std::string_view(argv[1])=="known-preview"?Preparation::preview:Preparation::persist;
+        if (std::string_view(argv[1])=="known-cancel") action=Preparation::cancel_unarmed;
         auto result=eaidk::update::known_good_prepare(opts,root/"state",root/"boot",root/"modules",
                                                      root/"bundle.tar.zst",root/"scratch",argv[3],action);
         std::cout<<result.dump()<<'\n';

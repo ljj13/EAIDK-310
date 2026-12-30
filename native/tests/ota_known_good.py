@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
-    if sys.argv[1] in ('--preview','--prepare'):
+    if sys.argv[1] in ('--preview','--prepare','--cancel'):
         test = sys.argv[2:]
         raw = boot/'raw'
         subprocess.run([*test,'image',raw],check=True)
@@ -91,15 +91,56 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert result['arm_before']==digest(encode(77,0,0)+encode(78,0,0))
                 assert result['arm_after']==digest(encode(79,0,1)+encode(78,0,0))
                 assert result['arm_successors']['trial']==digest(encode(79,0,1)+encode(80,1,1))
-        if sys.argv[1]=='--prepare':
+        if sys.argv[1] in ('--prepare','--cancel'):
             fixed = [digest(p.read_bytes()) for p in (raw,stable,trial)]
-            def prepare(code):
-                p=subprocess.run([*test,'known-prepare',base,pin],capture_output=True,timeout=300)
+            def prepare(code,command='known-prepare'):
+                p=subprocess.run([*test,command,base,pin],capture_output=True,timeout=300)
                 assert p.returncode==code,p
                 assert [digest(path.read_bytes()) for path in (raw,stable,trial)]==fixed
                 assert not list(scratch.iterdir())
                 if not code:
                     return json.loads(p.stdout)
+            if sys.argv[1]=='--cancel':
+                def cancel(code):
+                    return prepare(code,'known-cancel')
+                authorize(label)
+                cancel(1)
+                prepare(0)
+                pending=meta.read_bytes()
+                original=raw.read_bytes()
+                assert original.count(encode(77,0,0))==1
+                for replacement in (encode(79,0,1),encode(79,0,0)):
+                    raw.write_bytes(original.replace(encode(77,0,0),replacement))
+                    fixed[0]=digest(raw.read_bytes())
+                    cancel(1)
+                    assert meta.read_bytes()==pending
+                raw.write_bytes(original)
+                fixed[0]=digest(original)
+                (boot/'reboot').touch()
+                cancel(1)
+                authorize(label)
+                prepare(1)
+                assert meta.read_bytes()==pending
+                restored=cancel(0)
+                assert restored==json.loads(meta.read_bytes())
+                assert restored==state|{'previous_state':'ARMING','updated':restored['updated']}
+                cancel(1)
+                events=[json.loads(p.read_text()) for p in (folder/'history').iterdir()]
+                assert len(events)==2
+                event,=[e for e in events if e['operation']=='known-good-cancel-unarmed']
+                assert (event['prepared_on'],event['cancelled_on'])==('next','normal')
+                if not real:
+                    prepare(0)
+                    fault=boot/'rollback-fault'
+                    fault.write_text('crash')
+                    cancel(73)
+                    fault.unlink()
+                    assert (folder/'.metadata-intent').is_file()
+                    cancel(1)  # Store finishes the journal, never creates a second cancellation.
+                    assert not (folder/'.metadata-intent').exists()
+                    assert json.loads(meta.read_text())['state']=='COMMITTED'
+                    assert len(list((folder/'history').iterdir()))==4
+                sys.exit(0)
             prepare(1)
             authorize(label)
             fault=boot/'rollback-fault'

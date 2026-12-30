@@ -64,7 +64,9 @@ json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,co
     if (!arm_platform(opts,dir,boot,modules)) throw Conflict("not local OTA storage");
     Store store(dir);
     const auto saved=store.read();
-    bool retry=action==Preparation::persist && saved.at("state")=="ARMING" && saved.value("known_good",false);
+    const bool cancel=action==Preparation::cancel_unarmed;
+    bool retry=action!=Preparation::preview && saved.at("state")=="ARMING" && saved.value("known_good",false);
+    if (cancel && !retry) throw Conflict("no pending known-good preparation");
     const auto &state=retry?saved.at("committed_baseline"):saved;
     auto epoch=current_epoch().boot;
     // Same post-commit normal boot, lock, local binding and watchdog checks as retirement.
@@ -107,7 +109,23 @@ json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,co
         throw Conflict("missing known-good transition");
     actual.erase("previous_state");
     actual.erase("updated");
+    // After an intervening normal boot a fresh grant permits cancellation only.
+    // The historical boot ID is for audit, never used for current authorization.
+    if (cancel) {
+        auto started=saved.at("arm_boot_id").get<std::string>();
+        if (started.empty()) throw Conflict("missing preparation boot ID");
+        intent["arm_boot_id"]=started;
+    }
     if (actual!=intent) throw Conflict("known-good intent diverged");
+    if (cancel) {
+        if (fingerprint(inspect_pair(fd.get()))!=intent.at("arm_before").get<std::string>() ||
+            !idle_platform(boot) || current_epoch().boot!=epoch || !authorized(opts,binding,stable) || interrupted())
+            throw Conflict("unarmed cancellation preconditions changed");
+        store.publish(state,{{"operation","known-good-cancel-unarmed"},{"release",state.at("release")},
+                             {"prepared_on",intent.at("arm_boot_id")},{"cancelled_on",epoch},
+                             {"arm_before",intent.at("arm_before")}});
+        return store.read();
+    }
     return intent;
 }
 
