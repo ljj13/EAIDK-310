@@ -1,4 +1,7 @@
 #include "ota_retire.hpp"
+#include "ota_auth.hpp"
+#include "ota_health.hpp"
+#include "ota_trial.hpp"
 #include "boot_files.hpp"
 #include <algorithm>
 #include <cctype>
@@ -68,6 +71,28 @@ string without(const string &original,const string &label,storage::Menu expected
             after.selected==expected.selected && after.entries==expected.entries,"unexpected menu change");
     return result;
 }
+}
+
+Fd retirement_gate(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,const json &state) {
+    require(arm_platform(opts,dir,boot,modules),"not local OTA storage");
+    auto epoch=current_epoch().boot;
+    auto committed=state.at("commit_boot_id").get<string>();
+    auto id=state.at("release").get<string>();
+    auto menu=storage::parse_menu(read_file(storage::checked(boot,"extlinux/extlinux.conf"),65536));
+    require(state.at("state")=="COMMITTED" && !epoch.empty() && !committed.empty() && committed!=epoch &&
+            storage::kernel_id(id) && live_checks().kernel==id && menu.selected=="rockchip-kernel-"+id &&
+            state.at("promoted_default")==menu.selected,"normal post-commit boot required");
+    string append;
+    for (auto &[label,fields]:menu.entries) if (label==menu.selected) append=fields.at("APPEND");
+    require(stable_uuid(running_cmdline())==stable_uuid(append),"running root UUID mismatch");
+    auto disk=install_disk(boot,modules,append);
+    auto snapshot=inspect_pair(disk.get());
+    for (auto &record:snapshot.pair.records) require(!record.upgrade && !record.count,"RAW not normalized");
+    // After promotion the old trial's stable_default must never authorize retirement.
+    const json binding={{"release",id},{"bundle_sha256",state.at("bundle_sha256")}};
+    require(!interrupted() && idle_platform(boot) && current_epoch().boot==epoch &&
+            authorized(opts,binding,menu.selected),"retirement not authorized or feeder not idle");
+    return disk;
 }
 
 Retirement retirement_plan(const json &graph,const string &id,const string &original,const Path &modules) {

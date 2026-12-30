@@ -110,6 +110,8 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk> $<TARGET_FILE:ota-install-test>)
   add_test(NAME ota-routes COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_install.py" --routes
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk> $<TARGET_FILE:ota-install-test>)
+  add_test(NAME ota-retirement-gate COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_install.py" --retirement-gate
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk> $<TARGET_FILE:ota-install-test>)
   add_test(NAME ota-reconcile COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_install.py" --reconcile
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk> $<TARGET_FILE:ota-install-test>)
   foreach(route cancel trial fallback)

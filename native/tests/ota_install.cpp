@@ -1,4 +1,6 @@
 #include "ota_auth.hpp"
+#include "ota_retire.hpp"
+#include <sys/file.h>
 #include "ota_trial.hpp"
 #include "ota_health.hpp"
 #include "ota_bundle.hpp"
@@ -83,6 +85,15 @@ Fd install_disk(const Path &boot,const Path &,const std::string &append) {
 Fd trial_disk(const Path &boot,const Path &modules,const std::string &append) {return install_disk(boot,modules,append);}
 }
 int main(int argc,char **argv) try {
+    if (argc==3 && std::string_view(argv[1])=="retirement-gate") {
+        using namespace eaidk::update;
+        eaidk::Path root(argv[2]);
+        eaidk::Settings opts={{"--config-dir",root.string()},{"--run-dir",(root/"run").string()}};
+        Store store(root/"state");
+        auto held=retirement_gate(opts,root/"state",root/"boot",root/"modules",store.read());
+        eaidk::Fd contender(open(image.c_str(),O_RDONLY));
+        return flock(contender.get(),LOCK_EX|LOCK_NB)<0 && errno==EWOULDBLOCK?0:2;
+    }
     if (argc==7 && std::string_view(argv[1])=="promotion") {
         using namespace eaidk::update;
         Store store(argv[2]);

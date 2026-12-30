@@ -10,7 +10,8 @@ from payload import fixture, release, digest
 
 reconcile = sys.argv[1] == '--reconcile'
 rollback = sys.argv[1].removeprefix('--rollback-') if sys.argv[1].startswith('--rollback-') else ''
-routes = reconcile or rollback or sys.argv[1] == '--routes'
+retire = sys.argv[1] == '--retirement-gate'
+routes = reconcile or rollback or retire or sys.argv[1] == '--routes'
 if routes:
     del sys.argv[1]
 native = [*sys.argv[1:-1], 'ota']
@@ -203,6 +204,54 @@ with tempfile.TemporaryDirectory() as tmp:
         (boot/'kernel').write_text(release)
         (boot/'cmdline').write_text(json.loads(initial)['candidate_identity']['parsed']['append'])
         health = ('--json', 'health', '--expected-release', release, '--network-retries', '1')
+        if retire:
+            label='rockchip-kernel-'+release
+            def grant_gate(name):
+                run('authorize-local','--stable',name,'--candidate',release,'--bundle-sha256',sha)
+            def gate(expected=1):
+                before=(meta.read_bytes(),conf.read_bytes(),raw.read_bytes())
+                p=subprocess.run([*test,'retirement-gate',root],capture_output=True,timeout=10)
+                assert p.returncode==expected,(p.returncode,p.stderr)
+                assert before==(meta.read_bytes(),conf.read_bytes(),raw.read_bytes())
+            (boot/'active').touch()
+            run(*health)
+            grant_gate(stable)
+            (boot/'after-write').unlink()
+            run('commit')
+            (boot/'active').unlink()
+            normal=f'root=UUID={uuid} rootwait\n'
+            (boot/'cmdline').write_text(normal)
+            grant_gate(label)
+            gate()  # same boot despite a fresh token and clean cmdline
+            (boot/'reboot').touch()
+            gate()
+            grant_gate(stable)
+            gate()
+            grant_gate(label)
+            gate(0)
+            for key,bad in [('cmdline',normal.strip()+' eaidk_ota_trial=1'),('cmdline',normal.replace(uuid,uuid[:-1]+'2')),
+                            ('kernel',old),('extlinux/extlinux.conf',conf.read_text().replace('DEFAULT '+label,'DEFAULT '+stable))]:
+                file=boot/key
+                saved=file.read_bytes()
+                file.write_text(bad)
+                gate()
+                file.write_bytes(saved)
+            for path in [boot/'idle',root/'allow-boot-mutation']:
+                path.unlink()
+                gate()
+                path.touch()
+            with raw.open('rb') as f:
+                fcntl.flock(f,fcntl.LOCK_EX)
+                gate()
+            final=raw.read_bytes()
+            for sector in [encode(79,0,1),encode(80,1,1),bytes(512)]:
+                with raw.open('r+b') as f:
+                    f.seek(0x6400*512)
+                    f.write(sector)
+                gate()
+            raw.write_bytes(final)
+            gate(0)
+            sys.exit(0)
         if reconcile:
             (boot/'active').touch()
             run(*health)
