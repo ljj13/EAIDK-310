@@ -88,7 +88,7 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
             "${CMAKE_BINARY_DIR}/feed_payload.hpp"
     DEPENDS eaidk-trial-feed cmake/feed_payload.py watchdog/eaidk-ota-trial-feed.service VERBATIM)
   target_include_directories(ota-data PRIVATE "${CMAKE_BINARY_DIR}")
-  target_sources(ota-data PRIVATE lib/ota/feeder.cpp "${CMAKE_BINARY_DIR}/feed_payload.hpp")
+  target_sources(ota-data PRIVATE lib/ota/feeder.cpp lib/ota/retire.cpp "${CMAKE_BINARY_DIR}/feed_payload.hpp")
   add_executable(ota-feeder-test tests/ota_feeder.cpp)
   target_link_libraries(ota-feeder-test PRIVATE ota-data)
   target_link_options(ota-feeder-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=linkat,--wrap=lstat)
@@ -150,6 +150,8 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   add_test(NAME ota-inventory COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/offline.py"
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test> --live)
   set_tests_properties(ota-inventory PROPERTIES RUN_SERIAL TRUE)
+  add_test(NAME ota-retirement COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/offline.py"
+           ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test> --retire)
   add_executable(ota-store-test tests/ota_store.cpp)
   target_link_libraries(ota-store-test PRIVATE ota-data)
   target_link_options(ota-store-test PRIVATE -Wl,--wrap=write,--wrap=fsync,--wrap=renameat,--wrap=unlink)

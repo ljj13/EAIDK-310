@@ -5,6 +5,7 @@
 #include "ota_feeder.hpp"
 #include "ota_health.hpp"
 #include "ota_trial.hpp"
+#include "ota_retire.hpp"
 #include "raw_json.hpp"
 #include "runtime.hpp"
 #include <algorithm>
@@ -128,6 +129,7 @@ int ota(Args args) {
         auto arg=args[n++];
         if (arg=="--help" || arg=="-h") {
             std::puts("Installed kernels: [--modules-dir DIR] inventory | audit");
+            std::puts("Retirement preview only: prune-kernels [RELEASE]");
             std::puts("Trial: arm | try | commit | rollback (bound local authorization; does not reboot)");
             std::puts("Health: health [--expected-release ID] [--network-retries N] [--network-retry-wait SECONDS]");
             std::puts("Infrastructure: eaidk-ota install-trial-feed (root; enable only, never start)");
@@ -151,15 +153,23 @@ int ota(Args args) {
         return 0;
     }
     auto dir=query_path(opts,"--state-dir","EAIDK_OTA_STATE","/var/lib/eaidk-ota");
-    if (cmd=="inventory" || cmd=="audit") {
-        if (args.size()!=1) throw UsageError("unexpected inventory arguments");
+    if (cmd=="inventory" || cmd=="audit" || cmd=="prune-kernels") {
+        bool preview=cmd=="prune-kernels" && args.size()==2 && !args[1].starts_with('-');
+        if (args.size()!=1 && !preview) throw UsageError("unexpected inventory arguments");
         json graph;
         try {
             auto state=snapshot(dir);
             if (!fs::is_regular_file(fs::symlink_status(dir/"state.json")))
                 throw std::runtime_error("missing or unsafe OTA state");
-            graph=storage::live_inventory(query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),
-                query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules"),state,live_checks().kernel);
+            auto boot=query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot");
+            auto modules=query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules");
+            graph=storage::live_inventory(boot,modules,state,live_checks().kernel);
+            if (preview) {
+                string id(args[1]);
+                auto plan=retirement_plan(graph,id,read_file(storage::checked(boot,"extlinux/extlinux.conf"),65536),modules);
+                graph=json{{"release",id},{"unlink",plan.unlink},{"modules",(modules/id).string()},
+                           {"protected",graph.at("protected")},{"dry_run",true}};
+            }
             if (absent(dir/"state.json") || snapshot(dir)!=state) throw std::runtime_error("OTA state changed");
         } catch (const std::exception &e) {
             print_json({{"ok",false},{"error",e.what()}});

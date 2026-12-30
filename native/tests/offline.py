@@ -12,6 +12,77 @@ oracle = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota
 legacy = oracle['cmd_offline_audit']
 
 
+def retire():
+    import shutil
+    target = '6.18.54-eaidk310-zramfix1'
+    tree = modules / target
+    shutil.copytree(modules / prev, tree)
+    old = labels[1].replace(prev, target)
+    shared = f'/dtb/{prev}.dtb'
+    custom = f'/dtb/{target}.dtb'
+    owned = '/dtb/rockchip/rk3328-eaidk-310-6.18.54.dtb'
+    for ref in (owned, custom, f'/Image-{target}', f'/uInitrd-{target}'):
+        file = boot / ref[1:]
+        file.parent.mkdir(exist_ok=True)
+        file.write_bytes(b'fixture')
+    (boot / 'kernel').write_text(stable)
+    state = root / 'state.json'
+    state.write_text(json.dumps(dict(state='COMMITTED', release=stable, previous_release=prev)))
+    marker = tree / '.eaidk-ota-installed'
+    identity = f'release={target}\nbundle=' + 'a'*64 + '\n'
+    marker.write_text(identity)
+    menu = good.replace(labels[1], old + '# retain\nTIMEOUT 10\n' + labels[1])
+    store = oracle['StateStore'](root)
+    args = [*sys.argv[1:-1], '--state-dir', root, '--boot-dir', boot, '--modules-dir', modules, 'prune-kernels']
+
+    def check(valid, release=target, stricter=False):
+        original = conf.read_text()
+        graph = oracle['kernel_inventory'](boot, modules, store, stable)
+        try:
+            _, refs = oracle['retirement_plan'](graph, release, original, modules)
+        except (ValueError, OSError):
+            assert not valid and not stricter
+        else:
+            assert valid or stricter
+        p = subprocess.run([*args, release], capture_output=True, timeout=15)
+        assert p.returncode == int(not valid), p
+        if valid:
+            assert json.loads(p.stdout) == dict(release=release, unlink=refs, modules=str(tree),
+                                                protected=graph['protected'], dry_run=True), p
+        assert conf.read_text() == original and tree.is_dir()
+
+    conf.write_text(menu.replace(custom, shared))
+    check(True)
+    conf.write_text(menu)
+    check(False)
+    conf.write_text(menu.replace(custom, owned))
+    check(True)
+    for name in (prev, stable, rescue, 'missing'):
+        check(False, name)
+    marker.write_text(identity.replace('\n', r'\n'))
+    check(True)
+    marker.write_text(identity.upper())
+    check(False)
+    marker.write_text(identity)
+    rogue = tree / 'unmanaged'
+    rogue.touch()
+    check(False)
+    rogue.unlink()
+    rogue.symlink_to(marker)
+    check(False)
+    rogue.unlink()
+    link = root / 'external'
+    link.hardlink_to(marker)
+    check(False, stricter=True)
+    link.unlink()
+    candidate.write_text(default.replace(stable, prev) + labels[1])
+    check(False)
+    candidate.write_text(default + labels[-1])
+    conf.write_text(conf.read_text() + old.replace(custom, owned).replace('rockchip-kernel-', 'experimental-'))
+    check(False)
+    print('14 retirement previews including hardlink refusal')
+
+
 def live():
     meta = root / 'state.json'
     kernel = boot / 'kernel'
@@ -130,6 +201,9 @@ with tempfile.TemporaryDirectory() as tmp:
     alias = labels[1].replace('rockchip-kernel-', 'experimental-')
     good = '# test\nMENU TITLE Test\nTIMEOUT 20\n' + default + ''.join(labels) + alias
     conf.write_text(good)
+    if sys.argv[-1] == '--retire':
+        retire()
+        sys.exit(0)
     if sys.argv[-1] == '--live':
         live()
         sys.exit(0)
