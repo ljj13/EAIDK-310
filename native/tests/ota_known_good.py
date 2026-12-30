@@ -58,7 +58,8 @@ with tempfile.TemporaryDirectory() as tmp:
             assert json.loads(proc.stdout) == identity
         assert before == snapshot() and not list(scratch.iterdir())
 
-    recovery=sys.argv[1] in ('--elapsed','--later')
+    reject=sys.argv[1].startswith('--reject-')
+    recovery=reject or sys.argv[1] in ('--elapsed','--later')
     if recovery or sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct','--health','--commit'):
         test = sys.argv[2:]
         raw = boot/'raw'
@@ -114,6 +115,53 @@ with tempfile.TemporaryDirectory() as tmp:
                 if recovery or sys.argv[1] in ('--health','--commit'):
                     fixed[0]=digest(armed)
                     assert arm(0)['state']=='ARMED'
+                    if reject:
+                        kind=sys.argv[1].removeprefix('--reject-')
+                        def rollback(code):
+                            p=subprocess.run([*test,'known-rollback',base,pin],capture_output=True,timeout=300)
+                            assert p.returncode==code,p
+                            assert [digest(path.read_bytes()) for path in (raw,stable,trial)]==fixed
+                            assert not list(scratch.iterdir())
+                        a,b,fa,fb={
+                            'cancel':((79,0,1),(78,0,0),81,80),
+                            'trial':((79,0,1),(80,1,1),81,82),
+                            'fallback':((81,2,1),(80,1,1),83,82)}[kind]
+                        start=original.replace(encode(77,0,0),encode(*a)).replace(encode(78,0,0),encode(*b))
+                        raw.write_bytes(start)
+                        fixed[0]=digest(start)
+                        if kind!='cancel':
+                            (boot/'reboot').touch()
+                            rollback(3)
+                        authorize(label)
+                        if kind=='trial':
+                            (boot/'idle').unlink()
+                            (boot/'active').touch()
+                        if not real:
+                            (boot/'cmdline').write_text(append if kind=='trial' else identity['parsed']['append'])
+                            rollback(3)
+                        (boot/'cmdline').write_text(identity['parsed']['append'] if kind=='trial' else append)
+                        if not real:
+                            (boot/'before-write').touch()
+                            rollback(71)
+                            (boot/'before-write').unlink()
+                            assert json.loads(meta.read_text())['state']=='ROLLBACK_PENDING'
+                            authorize('obsolete')
+                            rollback(3)
+                            authorize(label)
+                        fixed[0]=digest(start.replace(encode(*a),encode(fa,0,0)).replace(encode(*b),encode(fb,0,0)))
+                        if not real:
+                            (boot/'after-write').touch()
+                            rollback(72)
+                            (boot/'before-write').touch()
+                        rollback(0)
+                        result=json.loads(meta.read_text())
+                        assert result.pop('previous_state')=='ROLLBACK_PENDING' and result.pop('updated')
+                        assert result.pop('bootstate') and result==state
+                        events=[json.loads(p.read_text()) for p in (folder/'history').iterdir()]
+                        event,=[e for e in events if e.get('operation')=='known-good-rollback']
+                        assert event['route']==kind
+                        rollback(5)
+                        sys.exit(0)
                     def health(code):
                         return prepare(code,'known-health')
                     (boot/'reboot').touch()

@@ -213,8 +213,10 @@ int ota(Args args) {
         if (backend=="none" || (opts.contains("--raw-device") && opts.at("--raw-device")!="/dev/mmcblk2") ||
             opts.contains("--bootstate-tool") || opts.contains("--trial-feed-bin") ||
             opts.contains("--trial-feed-unit") || opts.contains("--watchdog-dev")) return 3;
-        return (cmd=="commit"?commit:cmd=="rollback"?rollback:arm)(opts,dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),
-            query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules"));
+        auto boot=query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot");
+        auto modules=query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules");
+        if (cmd=="rollback") return rollback(opts,dir,boot,modules);
+        return (cmd=="commit"?commit:arm)(opts,dir,boot,modules);
     }
     if (cmd=="install-candidate" || cmd=="install-candidate-hang-test") {
         if (backend=="none" || (opts.contains("--raw-device") && opts.at("--raw-device")!="/dev/mmcblk2")) return 3;
