@@ -170,7 +170,7 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
            --health ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test>)
   add_test(NAME ota-known-commit COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_known_good.py"
            --commit ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test>)
-  foreach(mode later elapsed reject-cancel reject-trial reject-fallback)
+  foreach(mode later elapsed reject-cancel reject-trial reject-fallback cli)
     add_test(NAME ota-known-${mode} COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_known_good.py"
              --${mode} ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-install-test>)
   endforeach()

@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     reject=sys.argv[1].startswith('--reject-')
     recovery=reject or sys.argv[1] in ('--elapsed','--later')
-    if recovery or sys.argv[1] in ('--preview','--prepare','--cancel','--arm','--arm-direct','--health','--commit'):
+    if recovery or sys.argv[1] in ('--cli','--preview','--prepare','--cancel','--arm','--arm-direct','--health','--commit'):
         test = sys.argv[2:]
         raw = boot/'raw'
         subprocess.run([*test,'image',raw],check=True)
@@ -93,6 +93,47 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert result['arm_before']==digest(encode(77,0,0)+encode(78,0,0))
                 assert result['arm_after']==digest(encode(79,0,1)+encode(78,0,0))
                 assert result['arm_successors']['trial']==digest(encode(79,0,1)+encode(80,1,1))
+        if sys.argv[1]=='--cli':
+            file.rename(folder/('known-good-'+pin+'.tar.zst'))
+            prefix=[*test,'--state-dir',folder,'--boot-dir',boot,'--modules-dir',base/'modules',
+                    '--config-dir',base,'--run-dir',base/'run','--json']
+            def cli(action,code=0,extra=()):
+                p=subprocess.run([*prefix,'--backend','raw',*extra,'known-good',action,'--bundle-sha256',pin],
+                                 capture_output=True,timeout=300)
+                assert p.returncode==code,p
+                if p.stdout and not code:
+                    return json.loads(p.stdout)
+            menus=[stable.read_bytes(),trial.read_bytes()]
+            original=raw.read_bytes()
+            authorize(label)
+            for key in ('--raw-device','--watchdog-dev','--trial-feed-unit','--trial-feed-bin','--bootstate-tool'):
+                cli('prepare',3,(key,'invalid'))
+            assert cli('preview')['state']=='PREVIEW'
+            assert cli('prepare')['state']=='ARMING'
+            cli('cancel-unarmed')
+            assert raw.read_bytes()==original and json.loads(meta.read_text())['state']=='COMMITTED'
+            cli('prepare')
+            assert cli('arm')['state']=='ARMED'
+            cli('rollback')
+            assert json.loads(meta.read_text())['state']=='COMMITTED'
+            assert raw.read_bytes()==original.replace(encode(77,0,0),encode(81,0,0)).replace(encode(78,0,0),encode(80,0,0))
+            cli('prepare')
+            cli('arm')
+            counted=original.replace(encode(77,0,0),encode(83,1,1)).replace(encode(78,0,0),encode(82,0,1))
+            assert raw.read_bytes()==counted.replace(encode(83,1,1),encode(81,0,0))
+            raw.write_bytes(counted)
+            (boot/'reboot').touch()
+            (boot/'idle').unlink()
+            (boot/'active').touch()
+            (boot/'cmdline').write_text(identity['parsed']['append']+'\n')
+            assert cli('health')['critical_pass']
+            cli('commit',3)
+            authorize(label)
+            cli('commit')
+            assert raw.read_bytes()==original.replace(encode(77,0,0),encode(85,0,0)).replace(encode(78,0,0),encode(84,0,0))
+            assert json.loads(meta.read_text())['commit_boot_id']=='normal'
+            assert [stable.read_bytes(),trial.read_bytes()]==menus
+            sys.exit(0)
         if sys.argv[1]!='--preview':
             fixed = [digest(p.read_bytes()) for p in (raw,stable,trial)]
             def prepare(code,command='known-prepare'):

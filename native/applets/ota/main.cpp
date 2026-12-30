@@ -132,6 +132,8 @@ int ota(Args args) {
             std::puts("Staging cleanup: prune-staging [--keep N] [--yes] (default preview)");
             std::puts("Retirement: prune-kernels [RELEASE [--yes]] (default: preview)");
             std::puts("Trial: arm | try | commit | rollback (bound local authorization; does not reboot)");
+            std::puts("Same release: --backend raw known-good preview|prepare|cancel-unarmed|arm|health|commit|rollback --bundle-sha256 HASH");
+            std::puts("Requires state-dir/known-good-HASH.tar.zst; prepare before arm; no promotion or reboot.");
             std::puts("Health: health [--expected-release ID] [--network-retries N] [--network-retry-wait SECONDS]");
             std::puts("Infrastructure: eaidk-ota install-trial-feed (root; enable only, never start)");
             std::puts("Usage: eaidk-ota [--json] [--state-dir DIR] [--boot-dir DIR] [--backend auto|none|raw] [--raw-device PATH] status|history|audit-offline ROOT|inspect BUNDLE|verify BUNDLE [--release RELEASE]|stage BUNDLE|plan-install RELEASE|install-candidate|install-candidate-hang-test|authorize-local [--candidate ID --bundle-sha256 HASH --stable LABEL]");
@@ -154,6 +156,30 @@ int ota(Args args) {
         return 0;
     }
     auto dir=query_path(opts,"--state-dir","EAIDK_OTA_STATE","/var/lib/eaidk-ota");
+    if (cmd=="known-good") {
+        if (args.size()!=4 || args[2]!="--bundle-sha256" || args[3].size()!=64 ||
+            args[3].find_first_not_of("0123456789abcdef")!=string::npos) throw UsageError("expected action --bundle-sha256 HASH");
+        auto action=args[1];
+        if (action!="preview" && action!="prepare" && action!="cancel-unarmed" && action!="arm" &&
+            action!="health" && action!="commit" && action!="rollback") throw UsageError("invalid known-good action");
+        if (backend!="raw" || opts.contains("--raw-device") || opts.contains("--bootstate-tool") ||
+            opts.contains("--trial-feed-bin") || opts.contains("--trial-feed-unit") || opts.contains("--watchdog-dev")) return 3;
+        auto boot=query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot");
+        auto modules=query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules");
+        try { if (!arm_platform(opts,dir,boot,modules)) return 3; }
+        catch (const std::exception &) { return 3; }
+        string pin(args[3]);
+        KnownBundle known{dir/("known-good-"+pin+".tar.zst"),dir,pin};
+        if (action=="health") return ota_health(opts,dir,boot,modules,{},&known);
+        if (action=="commit") return known_commit(opts,dir,boot,modules,known);
+        if (action=="rollback") return rollback(opts,dir,boot,modules,&known);
+        auto mode=action=="arm"?Preparation::arm_prepared:action=="cancel-unarmed"?Preparation::cancel_unarmed:
+                  action=="prepare"?Preparation::persist:Preparation::preview;
+        auto result=known_good_prepare(opts,dir,boot,modules,known.file,known.scratch,pin,mode);
+        print_json({{"action",action},{"bundle_sha256",pin},{"arm_boot_id",result.value("arm_boot_id",string{})},
+                    {"state",result.value("state",string("PREVIEW"))}});
+        return 0;
+    }
     if (cmd=="prune-staging") return prune_staging(dir,query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot"),
         query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules"),args.subspan(1),machine);
     if (cmd=="inventory" || cmd=="audit" || cmd=="prune-kernels") {
