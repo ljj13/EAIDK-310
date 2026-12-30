@@ -10,7 +10,8 @@ from payload import fixture, release, digest
 
 reconcile = sys.argv[1] == '--reconcile'
 rollback = sys.argv[1].removeprefix('--rollback-') if sys.argv[1].startswith('--rollback-') else ''
-retire = sys.argv[1] == '--retirement-gate'
+writing = sys.argv[1] == '--retire-write'
+retire = writing or sys.argv[1] == '--retirement-gate'
 routes = reconcile or rollback or retire or sys.argv[1] == '--routes'
 if routes:
     del sys.argv[1]
@@ -225,6 +226,59 @@ with tempfile.TemporaryDirectory() as tmp:
             gate()  # same boot despite a fresh token and clean cmdline
             (boot/'reboot').touch()
             gate()
+            if writing:
+                target='6.18.54-eaidk310-zramfix1'
+                tree=modules/target
+                tree.mkdir()
+                (tree/'a.ko').write_bytes(b'module')
+                (tree/'modules.dep').write_text('a.ko:\n')
+                (tree/'.eaidk-ota-installed').write_text(f'release={target}\nbundle={sha}\n')
+                kernel=boot/f'Image-{target}'
+                initrd=boot/f'uInitrd-{target}'
+                for path in (kernel,initrd):
+                    path.write_bytes(b'fixture')
+                before=conf.read_text()
+                extra=(f'LABEL rockchip-kernel-{target}\n LINUX /Image-{target}\n INITRD /uInitrd-{target}\n'
+                       f' FDT /old.dtb\n APPEND root=UUID={uuid} rootwait\n')
+                full=before.replace('LABEL '+stable+'\n',extra+'LABEL '+stable+'\n')
+                assert full!=before
+                conf.write_text(full)
+                action=('prune-kernels',target,'--yes')
+                preview=json.loads(run(*action[:2]))
+                current=raw.read_bytes()
+                run(*action,code=1)
+                grant_gate(label)
+                run('--backend','none',*action,code=3)
+                for protected in [old,release,rescue]:
+                    run(action[0],protected,'--yes',code=1)
+                for failure in ['rollback-space','rollback-write','retire-sync','rollback-crash','retire-menu','retire-crash']:
+                    kind,what=failure.split('-')
+                    fault=boot/(kind+'-fault')
+                    fault.write_text(what)
+                    run(*action,code={'rollback-crash':73,'retire-crash':74}.get(failure,1))
+                    fault.unlink()
+                    assert conf.read_text()==(before if failure in ('retire-menu','retire-crash') else full)
+                    if failure=='retire-menu':
+                        assert kernel.exists() and initrd.exists() and tree.exists()
+                assert not kernel.exists() and initrd.exists() and tree.exists()
+                assert json.loads(meta.read_text())['state']=='RETIRING'
+                run('stage',bundle,cmd=native,code=5)
+                run('prune-kernels',old,'--yes',code=1)
+                grant_gate(stable)
+                run(*action,code=1)
+                grant_gate(label)
+                for path in [initrd,state/'.retirement-tree',boot/'old.dtb']:
+                    saved=path.read_bytes()
+                    path.write_bytes(b'drift')
+                    run(*action,code=1)
+                    path.write_bytes(saved)
+                assert initrd.exists() and tree.exists()
+                assert json.loads(run(*action))==dict(preview,dry_run=False)
+                assert not any(path.exists() for path in (kernel,initrd,tree))
+                assert conf.read_text()==before and raw.read_bytes()==current
+                assert json.loads(meta.read_text())['state']=='COMMITTED'
+                assert json.loads(run('audit'))['ok']
+                sys.exit(0)
             grant_gate(stable)
             gate()
             grant_gate(label)

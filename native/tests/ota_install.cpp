@@ -15,8 +15,21 @@ static eaidk::Path pending;
 static int health_checks,syncs;
 static std::string failure;
 extern "C" int __real_fsync(int);
+extern "C" int __real_unlink(const char *);
+extern "C" int __wrap_unlink(const char *path) {
+    if (failure=="retire-crash" && std::string_view(path).contains("/Image-")) {
+        if (!__real_unlink(path)) _exit(74);
+        return -1;
+    }
+    return __real_unlink(path);
+}
 extern "C" ssize_t __real_write(int,const void *,size_t);
 extern "C" int __wrap_fsync(int fd) {
+    if (failure=="retire-menu" && std::filesystem::equivalent("/proc/self/fd/"+std::to_string(fd),image.parent_path()/"extlinux")) {
+        errno=EIO;
+        return -1;
+    }
+    if (failure=="retire-sync" && ++syncs==4) {errno=EIO; return -1;}
     if (failure=="rollback-crash" && !access(pending.c_str(),F_OK)) _exit(73);
     if (health_checks==2 && ++syncs==2) {
         if (failure=="crash") _exit(73);
@@ -47,6 +60,7 @@ bool arm_platform(const Settings &,const Path &dir,const Path &boot,const Path &
     pending=dir/".metadata-intent";
     image=boot/"raw";
     if (std::filesystem::exists(boot/"rollback-fault")) failure="rollback-"+read_file(boot/"rollback-fault");
+    if (std::filesystem::exists(boot/"retire-fault")) failure="retire-"+read_file(boot/"retire-fault");
     return std::filesystem::is_regular_file(image);
 }
 bool idle_platform(const Path &boot) { return std::filesystem::exists(boot/"idle"); }

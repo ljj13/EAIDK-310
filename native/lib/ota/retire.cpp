@@ -1,5 +1,7 @@
 #include "ota_retire.hpp"
 #include "ota_auth.hpp"
+#include "ota_cleanup.hpp"
+#include <unistd.h>
 #include "ota_health.hpp"
 #include "ota_trial.hpp"
 #include "boot_files.hpp"
@@ -132,6 +134,124 @@ Retirement retirement_plan(const json &graph,const string &id,const string &orig
     managed(modules,id);
     Retirement plan{without(original,label,menu),{}};
     for (auto &ref:refs) if (!retained.contains(ref)) plan.unlink.insert(ref);
+    require(plan.unlink.contains("/Image-"+id) && plan.unlink.contains("/uInitrd-"+id),"shared kernel or initrd");
     return plan;
+}
+
+namespace {
+string fingerprint(std::string_view text) {
+    Sha256 hash;
+    hash.update(text.data(),text.size());
+    return hash.finish();
+}
+void durable(const Path &parent) {
+    Fd fd(open(parent.c_str(),O_DIRECTORY|O_CLOEXEC|O_NOFOLLOW));
+    require(!fsync(fd.get()),"retirement directory sync failed");
+}
+void trusted_boot(const Path &boot,const Path &path) {
+    for (auto p=path;;p=p.parent_path()) {
+        struct stat st{};
+        require(!p.empty() && p!="/" && !lstat(p.c_str(),&st) && st.st_uid==geteuid() && !(st.st_mode&0022) &&
+                mount_id(p)==mount_id(boot) && (p==path?(S_ISREG(st.st_mode) && st.st_nlink==1):S_ISDIR(st.st_mode)),
+                "untrusted retirement path");
+        if (p==boot) break;
+    }
+}
+}
+
+json retire(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,const string &id) {
+    require(storage::kernel_id(id) && arm_platform(opts,dir,boot,modules),"invalid retirement platform or release");
+    Store store(dir);
+    auto state=store.read();
+    bool resume=state.at("state")=="RETIRING";
+    if (resume) {
+        require(state.at("retirement").at("target")==id,"another retirement is pending");
+        state["state"]="COMMITTED";
+    }
+    auto gate=[&]{return retirement_gate(opts,dir,boot,modules,state);};
+    auto held=gate();
+    auto audit=[&]{return storage::live_inventory(boot,modules,state,live_checks().kernel);};
+    auto conf=storage::checked(boot,"extlinux/extlinux.conf");
+    trusted_boot(boot,conf);
+    auto tree=storage::checked(modules,id);
+    auto sidecar=dir/".retirement-tree";
+    auto actual=read_file(conf,65536);
+    auto graph=audit();
+    if (!resume) {
+        auto plan=retirement_plan(graph,id,actual,modules);
+        auto retained=graph.at("boot_sha256");
+        json removed=json::object();
+        for (auto &ref:plan.unlink) {
+            trusted_boot(boot,storage::checked(boot,ref.substr(1)));
+            removed[ref]=retained.at(ref);
+            retained.erase(ref);
+        }
+        auto manifest=tree_manifest(tree);
+        replace_file(sidecar,manifest);
+        state["retirement"]={{"target",id},{"before",fingerprint(actual)},{"after",plan.menu},
+            {"tree",fingerprint(manifest)},{"retained",retained},{"removed",removed},{"protected",graph.at("protected")}};
+        auto next=state;
+        next["state"]="RETIRING";
+        next["retirement_sha256"]=fingerprint(state.at("retirement").dump());
+        (void)gate();
+        store.publish(next,{{"retiring",id}});
+    }
+    const auto &intent=state.at("retirement");
+    if (resume) require(state.at("retirement_sha256")==fingerprint(intent.dump()),"retirement intent changed");
+    auto after=intent.at("after").get<string>();
+    auto manifest=read_file(sidecar,8*1024*1024);
+    require(intent.at("tree")==fingerprint(manifest),"retirement manifest changed");
+    const auto &removed=intent.at("removed");
+    std::set<string> refs;
+    for (auto &[ref,hash]:removed.items()) refs.insert(ref);
+    auto version=id.substr(0,id.find("-eaidk310-"));
+    auto variant=id.substr(version.size()+string("-eaidk310-").size());
+    auto allowed=std::set<string>{"/Image-"+id,"/uInitrd-"+id};
+    for (auto &suffix:{id,version,version+"-"+variant}) allowed.insert("/dtb/rockchip/rk3328-eaidk-310-"+suffix+".dtb");
+    require(refs.contains("/Image-"+id) && refs.contains("/uInitrd-"+id) && refs.size()<=3 &&
+            std::ranges::includes(allowed,refs),"unexpected retirement file set");
+    if (actual!=after) {
+        auto plan=retirement_plan(graph,id,actual,modules);
+        auto expected=intent.at("retained");
+        expected.update(removed);
+        require(intent.at("before")==fingerprint(actual) && plan.menu==after && plan.unlink==refs &&
+                graph.at("boot_sha256")==expected && tree_manifest(tree)==manifest,"retirement plan diverged");
+        (void)gate();
+        require(read_file(conf,65536)==actual,"retirement menu changed");
+        replace_file(conf,after);
+    }
+    // Persist the removal of references even on retry after a failed rename sync.
+    durable(conf.parent_path());
+    auto verify=[&] {
+        auto remaining=audit();
+        require(read_file(conf,65536)==after && !remaining.at("protected").contains(id) &&
+                remaining.at("boot_sha256")==intent.at("retained"),"retirement post-audit failed");
+        (void)gate();
+    };
+    verify();
+    for (bool deleting:{false,true}) for (auto &ref:refs) {
+        require(ref.starts_with('/') && !intent.at("retained").contains(ref),"unsafe retirement reference");
+        auto file=storage::checked(boot,ref.substr(1));
+        if (fs::exists(file)) {
+            trusted_boot(boot,file);
+            require(removed.at(ref)==sha256(file,256*1024*1024),"retirement file changed");
+            if (deleting) {
+                (void)gate();
+                require(!unlink(file.c_str()),"boot file removal failed");
+            }
+        }
+        if (deleting) durable(file.parent_path());
+    }
+    (void)gate();
+    erase_tree(tree,manifest);
+    verify();
+    require(fs::symlink_status(tree).type()==fs::file_type::not_found,"module tree survived retirement");
+    for (auto &ref:refs) require(!fs::exists(storage::checked(boot,ref.substr(1))),"boot file survived retirement");
+    json result={{"release",id},{"unlink",refs},{"modules",tree.string()},
+                 {"protected",intent.at("protected")},{"dry_run",false}};
+    state.erase("retirement");
+    state.erase("retirement_sha256");
+    store.publish(state,result);
+    return result;
 }
 }
