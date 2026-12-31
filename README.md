@@ -18,12 +18,15 @@ Match the **full** kernel release: the v2026.10.07 zramfix1 bundle is not
 the wifi3 fallback. The unchanged U-Boot assets are in
 [v2026.10.06](https://github.com/ljj13/EAIDK-310/releases/tag/v2026.10.06).
 
-## Native system utilities — offline candidate
+## Native system utilities — validated on EAIDK-310
 
 [`native/`](native/) implements a BusyBox-style multicall program, not a
 BusyBox fork. Five C++23 applets share a C23 RAW-only bootstate library;
-the C23 trial watchdog feeder is a separate executable. The production
-Python and Shell tools remain in place. **No automatic deployment.**
+the C23 trial watchdog feeder is a separate executable. The reference board
+runs Full 0.1.0 at `5e90c83` on all six entry points. A locally authorized
+same-kernel trial verified watchdog handoff, commit and normal reboot.
+Legacy programs remain available for rollback. **No automatic deployment.**
+Use [privileged read-only checks](docs/native.md#on-device-validation) for OTA state.
 
 See [Native build and test guide](docs/native.md) for the pinned GNU AArch64
 toolchain, CMake/Ninja, Cortex-A53 QEMU, fault injection and package layout.

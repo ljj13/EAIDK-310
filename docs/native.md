@@ -53,6 +53,44 @@ make native-install-staging && make native-uninstall-staging && rmdir "$DESTDIR"
 unset DESTDIR
 ```
 
+## On-device validation
+
+The reference board runs Full 0.1.0, build `5e90c8341b4ecce99edc1bfa7900170641368420`.
+These SHA256 values identify the deployed files, not arbitrary rebuilds:
+
+```text
+3478ab8e60e47608879e2069c0a4490dab156211f4b1b67052b9d9901cc643bf  eaidk
+31e836467a676dc055e9354edf71078879067319404f7ba2b7965be63c889817  eaidk-trial-feed
+```
+
+The native dispatcher serves health, bootstate, rescue, WG and OTA. The
+policy timer uses `eaidk-wg policy guard` through a service override. Check
+the effective ExecStart, not just the base unit. Keep the previous programs
+and unit configuration together; never switch back mid-transaction.
+
+```bash
+eaidk version --json
+sudo /usr/local/sbin/eaidk-ota --backend raw --json status
+sudo /usr/local/sbin/eaidk-ota --json history
+sudo /usr/local/sbin/eaidk-ota --json inventory
+sudo /usr/local/sbin/eaidk-ota --json audit
+sudo /usr/local/sbin/eaidk-health boot --json
+```
+
+New state and history files are private (root, mode 0600), even when the
+previous snapshot was 0644. Without access these OTA queries can exit 1;
+`ota.present=false` in health means no visible state, not proof of absence.
+Run monitors with appropriate existing privileges. Do not loosen file modes
+or grant unrestricted sudo. Reading state is not local boot authorization.
+
+On 6.18.71-eaidk310-wifi3 the known-good path verified the pinned original
+bundle and installed files without replacing the kernel. The trial marker,
+RAW changes and actual feeder ownership of watchdog0 distinguished this
+boot from stable. Local console authorization was renewed for commit.
+The watchdog was inactive after commit and after the following normal boot.
+This does not validate TF recovery writes, a different kernel upgrade,
+power loss or deliberate hardware faults. Never start the feeder as a probe.
+
 ## Compatibility and test boundaries
 
 | Entry | Scope |

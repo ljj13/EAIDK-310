@@ -1,5 +1,6 @@
 #include "ota_store.hpp"
 #include <iostream>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -28,6 +29,11 @@ int __wrap_renameat(int a,const char *b,int c,const char *d) {
 int __wrap_unlink(const char *p) { return inject() ? -1 : __real_unlink(p); }
 }
 static void require(bool ok) { if (!ok) throw std::runtime_error("OTA store invariant failed"); }
+static void private_metadata(const Path &file) {
+    struct stat st{};
+    require(lstat(file.c_str(), &st)==0 && S_ISREG(st.st_mode) && st.st_nlink==1 &&
+            st.st_uid==geteuid() && (st.st_mode & 07777)==0600);
+}
 static void rejects(auto fn) {
     try { fn(); } catch (const std::exception &) { return; }
     throw std::runtime_error("expected refusal");
@@ -61,10 +67,12 @@ int main() {
                 for (int pass=0;pass<2;++pass) {
                     Store store(dir);
                     require(store.read().at("state") == (durable_intent ? "STAGED" : "IDLE"));
+                    if (durable_intent) private_metadata(dir/"state.json");
                     int count = 0;
                     for (auto &file : fs::directory_iterator(dir/"history")) {
                         if (file.path().extension() != ".json") continue;
                         ++count;
+                        private_metadata(file.path());
                         auto e = document(file.path());
                         require(e.at("from")=="IDLE" && e.at("to")=="STAGED" && e.at("action")=="stage");
                     }
@@ -78,6 +86,14 @@ int main() {
             rejects([&]{ Store concurrent(dir); });
             for (int i=0;i<10;++i) store.publish({{"state","STAGED"}}, {{"n",i}});
             require(std::distance(fs::directory_iterator(dir/"history"),fs::directory_iterator{})==10);
+            // A legacy readable snapshot must not dictate the next transaction's mode.
+            require(chmod((dir/"state.json").c_str(),0644)==0);
+            const auto mask=umask(0);
+            store.publish({{"state","COMMITTED"}}, {{"action","commit"}});
+            umask(mask);
+            private_metadata(dir/"state.json");
+            require(store.read().at("state")=="COMMITTED");
+            for (auto &file : fs::directory_iterator(dir/"history")) private_metadata(file.path());
             rejects([&]{ store.publish({{"state","INVALID"}},json::object()); });
         }
         for (auto text : {"{", "{\"state\":\"IDLE\",\"state\":\"ARMED\"}", "[]", "{\"state\":1}"}) {
