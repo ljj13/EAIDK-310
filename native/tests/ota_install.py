@@ -359,11 +359,17 @@ with tempfile.TemporaryDirectory() as tmp:
             def grant(label):
                 run('authorize-local','--stable',label,'--candidate',release,'--bundle-sha256',sha)
             grant(stable)
+            (boot/'fault').write_text('before-menu')
+            run('commit',code=77)
+            (boot/'fault').unlink()
+            interrupted=meta.read_bytes()
+            assert json.loads(interrupted)['state']=='COMMITTING' and conf.read_text()==menu and raw.read_bytes()==trial
             run('commit',code=72)
             promoted = conf.read_bytes()
             stamp = conf.stat().st_ino
             final = raw.read_bytes()
             pending = meta.read_bytes()
+            assert pending==interrupted
             (boot/'active').unlink()
             (boot/'reboot').touch()
             run('commit',code=3)
@@ -409,6 +415,46 @@ with tempfile.TemporaryDirectory() as tmp:
             assert raw.read_bytes()==final and meta.read_bytes()==pending
             assert 'candidate committed' in run('commit')
             assert raw.read_bytes()==final and conf.read_bytes()==promoted and conf.stat().st_ino==stamp
+            # Reset after durable intent: firmware advances B80 to A81/2/1.
+            fallback=bytearray(trial)
+            a=0x6400*512
+            fallback[a:a+512]=encode(81,2,1)
+            meta.write_bytes(pending)
+            raw.write_bytes(fallback)
+            run('commit',code=5)
+            run('rollback',code=5)
+            assert raw.read_bytes()==fallback and meta.read_bytes()==pending and conf.read_bytes()==promoted
+            # If rename never happened, the original default actually booted.
+            conf.write_text(menu)
+            (boot/'kernel').write_text(old)
+            run('rollback',code=3)
+            grant(stable)
+            run('commit',code=5)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait debug')
+            run('rollback',code=3)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait\n')
+            assert meta.read_bytes()==pending and raw.read_bytes()==fallback
+            for key in ('files','after_sha256','before'):
+                bad=json.loads(pending)
+                bad['commit_intent'][key]+='x'
+                meta.write_text(json.dumps(bad))
+                run('rollback',code=5)
+                assert raw.read_bytes()==fallback and conf.read_text()==menu
+            meta.write_bytes(pending)
+            (boot/'before-write').touch()
+            run('rollback',code=71)
+            (boot/'before-write').unlink()
+            resumed=json.loads(meta.read_text())
+            assert resumed['state']=='ROLLBACK_PENDING' and 'commit_intent' not in resumed
+            assert resumed['rollback_intent']['kind']=='fallback' and raw.read_bytes()==fallback
+            run('rollback',code=72)
+            run('rollback')
+            fallback[a:a+512]=encode(83,0,0)
+            fallback[off:off+512]=encode(82,0,0)
+            assert raw.read_bytes()==fallback and conf.read_text()==menu and conf.stat().st_ino==stamp
+            assert json.loads(meta.read_text())['state']=='ROLLED_BACK'
+            conf.write_bytes(promoted)
+            (boot/'kernel').write_text(release)
             # Same trial, exactly at expiry, promoted but neither copy cleared.
             meta.write_bytes(pending)
             raw.write_bytes(trial)

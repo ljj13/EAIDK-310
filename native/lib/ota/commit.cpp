@@ -51,6 +51,23 @@ unsigned position(const raw_snapshot &initial,const raw_snapshot &live,const jso
     if (chain!=expected || found>2) throw Conflict("unexpected RAW checkpoint");
     return found;
 }
+json promotion_intent(const string &before,const CommitFiles &files,const raw_snapshot &trial) {
+    const auto &after=files.menu.after;
+    return {{"before",before},{"after_sha256",digest(after.data(),after.size())},
+            {"files",files.files_digest},{"trial",sectors(trial)}};
+}
+
+// The firmware must have advanced the exact saved trial, not just booted
+// with an arbitrary count above bootlimit.
+raw_snapshot next_fallback(raw_snapshot trial) {
+    auto &pair=trial.pair;
+    if (raw_select(&pair,trial.sectors[0],RAW_SIZE,trial.sectors[1],RAW_SIZE) ||
+        pair.errors[0] || pair.errors[1]) throw Conflict("invalid trial copies");
+    auto result=raw_simulate(&pair,RAW_BOOTLIMIT);
+    if (!result.stored || result.route!=RAW_ALTBOOT) throw Conflict("unexpected firmware transition");
+    raw_encode(trial.sectors[pair.selected],&pair.records[pair.selected]);
+    return trial;
+}
 }
 
 // A same-release trial never promotes or rotates any files. Retain the original
@@ -165,19 +182,22 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
     auto state=store.read();
     auto phase=state.at("state");
     bool retry=phase=="ROLLBACK_PENDING";
+    const bool unpromoted=!known && phase=="COMMITTING";
     if (known ? (!state.value("known_good",false) || state.at("bundle_sha256")!=known->pin) : state.contains("known_good")) return 5;
-    if (!retry && phase!="ARMING" && phase!="ARMED" && phase!="HEALTH_PENDING" &&
+    if (!retry && !unpromoted && phase!="ARMING" && phase!="ARMED" && phase!="HEALTH_PENDING" &&
         phase!="HEALTHY" && phase!="FAILED") return 5;
     auto path=storage::checked(boot,"extlinux/extlinux.conf");
     auto text=read_file(path,65536);
     auto menu=storage::parse_menu(text);
+    if (unpromoted && (state.contains("rollback_intent") || !state.contains("commit_intent") ||
+        state.at("commit_intent").at("before")!=text)) return 5;
     if (!authorized(opts,state,menu.selected)) return 3;
     string append;
     for (auto &[name,fields]:menu.entries) if (name==menu.selected) append=fields.at("APPEND");
     auto uuid=stable_uuid(append);
     auto epoch=current_epoch().boot;
     if (epoch.empty() || state.at("backend")!="RawBootstateBackend" || state.at("arm_boot_id").get<string>().empty() ||
-        state.at("arm_candidate")!=state.at("candidate_identity") || state.contains("commit_intent")) return 5;
+        state.at("arm_candidate")!=state.at("candidate_identity") || state.contains("commit_intent")!=unpromoted) return 5;
     Candidate candidate;
     json identity,baseline;
     if (known) {
@@ -187,6 +207,20 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
             baseline.at("promoted_default")!=menu.selected || digest(serialized.data(),serialized.size())!=state.at("baseline_sha256").get<string>() ||
             digest(text.data(),text.size())!=state.at("stable_menu_sha256").get<string>()) return 5;
         identity=known_good_files(boot,modules,known->file,known->scratch,baseline,known->pin,append,uuid);
+    } else if (unpromoted) {
+        auto files=commit_files(dir,boot,modules,state,uuid,text);
+        const auto &intent=state.at("commit_intent");
+        auto trial=restore(intent.at("trial"));
+        auto evidence=state;
+        evidence["state"]="HEALTHY";
+        auto origin=state.at("health_boot_id").get<string>();
+        if (origin==epoch || state.at("health_trial")!=fingerprint(trial) ||
+            intent!=promotion_intent(text,files,trial) ||
+            boot_route(evidence,trial,origin,state.at("release").get<string>(),
+                       files.trial.identity.at("parsed").at("append").get<string>(),uuid)!=Route::trial ||
+            state.at("arm_successors").at("fallback")!=fingerprint(next_fallback(trial))) return 5;
+        candidate=std::move(files.trial);
+        identity=candidate.identity;
     } else {
         auto staged=state;
         staged["state"]="STAGED";
@@ -220,7 +254,7 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
     const auto &next=state.at("arm_successors");
     string kind=state.at("arm_after")==hash?"cancel":next.at("trial")==hash?"trial":
                 next.at("fallback")==hash?"fallback":"";
-    if (kind.empty()) return 5;
+    if (kind.empty() || (unpromoted && kind!="fallback")) return 5;
     auto origin=retry?state.at("rollback_intent").at("boot").get<string>():epoch;
     json intent={{"kind",kind},{"boot",origin},{"sectors",sectors(start)},
                  {"menu",digest(text.data(),text.size())}};
@@ -272,6 +306,7 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
     };
     if (!gate(step)) return 3;
     if (!retry || advanced) {
+        if (unpromoted) state.erase("commit_intent");
         state["state"]="ROLLBACK_PENDING";
         state["rollback_intent"]=intent;
         store.publish(state,{{"release",state.at("release")},{"route",kind}});
@@ -389,8 +424,7 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
     if (!gate(actual,step<2)) return 3;
     auto files=commit_files(dir,boot,modules,state,uuid,before);
     auto &menu=files.menu;
-    json intent={{"before",before},{"after_sha256",digest(menu.after.data(),menu.after.size())},
-                 {"files",files.files_digest},{"trial",sectors(trial)}};
+    auto intent=promotion_intent(before,files,trial);
     if ((step && actual!=menu.after) || (retry && state.at("commit_intent")!=intent)) return 5;
     if (!normal) {
         auto fd=trial_disk(boot,modules,append);

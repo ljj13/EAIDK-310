@@ -25,6 +25,8 @@ extern "C" int __wrap_unlink(const char *path) {
 }
 extern "C" ssize_t __real_write(int,const void *,size_t);
 extern "C" int __wrap_fsync(int fd) {
+    if (failure=="before-menu" &&
+        std::filesystem::read_symlink("/proc/self/fd/"+std::to_string(fd)).parent_path()==image.parent_path()/"extlinux") _exit(77);
     if (failure=="prune-sync" && ++syncs==4) {errno=EIO; return -1;}
     if (failure=="prune-partial" && std::filesystem::exists(pending) &&
         std::filesystem::read_symlink("/proc/self/fd/"+std::to_string(fd)).filename()=="payload") _exit(75);
