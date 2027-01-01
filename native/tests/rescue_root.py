@@ -15,7 +15,7 @@ sys.path.insert(0, str(tools))
 import sysroot  # noqa: E402
 
 
-def build(binaries, target):
+def build(binaries, target, *, console=None):
     if not os.getuid() or subprocess.check_output(['findmnt', '-no', 'FSTYPE', '-T', target.parent],
                                                  text=True).strip() != 'ext4':
         sys.exit('unprivileged ext4 required')
@@ -35,8 +35,16 @@ def build(binaries, target):
             (target / folder).mkdir(parents=True, exist_ok=True)
         (target / 'lib').symlink_to('usr/lib')
         pending = {p: root / p for p in ('usr/bin/findmnt', 'usr/sbin/sfdisk', 'usr/sbin/e2fsck', 'usr/sbin/depmod')}
-        for name in ('eaidk', 'eaidk-trial-feed', 'rescue-volumes-test'):
-            pending['usr/local/bin/' + name] = binaries / name
+        pending['usr/local/bin/eaidk'] = binaries / 'eaidk'
+        if console is None:
+            for name in ('eaidk-trial-feed', 'rescue-volumes-test'):
+                pending['usr/local/bin/' + name] = binaries / name
+        else:
+            if sysroot.digest(console) != 'a5df56c290d19ee5515920ac1bde02a5682627587740334080e30675e1df89e5':
+                raise ValueError('expected BusyBox from pinned 6.12.108 initramfs')
+            shutil.copyfile(console, root/'usr/bin/busybox')
+            pending['usr/bin/busybox'] = root/'usr/bin/busybox'
+            pending['usr/local/sbin/eaidk-versions'] = binaries/'eaidk-versions'
         loader = 'usr/lib/ld-linux-aarch64.so.1'
         multi = 'usr/lib/aarch64-linux-gnu/'
         pending[loader] = root / multi / Path(loader).name
@@ -58,7 +66,38 @@ def build(binaries, target):
                 if soname != Path(loader).name:
                     pending[multi + soname] = root / multi / soname
         (target / 'usr/local/sbin/eaidk-rescue').symlink_to('../bin/eaidk')
-        print('ARM64 ELFs:', sum(p.is_file() and not p.is_symlink() for p in target.rglob('*')))
+        if console is not None:
+            setup_console(target)
+        print('ARM64 ELFs:', sum(not p.is_symlink() and p.is_file() for p in (target/'usr').rglob('*')))
+
+
+def setup_console(target):
+    """Local rescue only: no network daemon, test harness or eMMC automount."""
+    for folder in ('sys', 'boot', 'run', 'root', 'dev/pts'):
+        (target/folder).mkdir(parents=True)
+    for name in ('bin', 'sbin'):
+        (target/name).symlink_to('usr/'+name)
+    (target/'usr/sbin/init').symlink_to('../bin/busybox')
+    for name in ('sh', 'mount', 'umount', 'ls', 'cat', 'cp', 'mkdir', 'sync', 'sha256sum',
+                 'reboot', 'poweroff', 'blkid', 'dmesg', 'modprobe', 'vi', 'df', 'du', 'mv'):
+        (target/'usr/bin'/name).symlink_to('busybox')
+    for name in ('health', 'bootstate'):
+        (target/('usr/local/sbin/eaidk-'+name)).symlink_to('../bin/eaidk')
+    (target/'etc/mtab').symlink_to('/proc/self/mounts')
+    (target/'etc/inittab').write_text(
+        '::sysinit:/bin/mount -o remount,rw /\n'
+        'ttyS2::askfirst:/bin/sh -l\n'
+        '::shutdown:/bin/sync\n'
+        '::shutdown:/bin/umount -a -r\n')
+    (target/'etc/profile').write_text(
+        'export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin HOME=/root\n'
+        'umask 077\n'
+        'echo "EAIDK-310 offline rescue (experimental); run eaidk-rescue status"\n')
+    (target/'etc/passwd').write_text('root:!:0:0:root:/root:/bin/sh\n')
+    (target/'etc/group').write_text('root:x:0:\n')
+    (target/'root').chmod(0o700)
+    (target/'tmp').chmod(0o1777)
+    (target/'var/tmp').chmod(0o1777)
 
 
 if __name__ == '__main__':
