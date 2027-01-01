@@ -57,8 +57,8 @@ string stable_uuid(const string &args) {
     return uuid;
 }
 
-json install_plan(const Path &boot,const Path &modules,const Path &root,const string &id,const storage::Payload &payload,
-                  const string *prior_menu) {
+InstallPlan install_plan(const Path &boot,const Path &modules,const Path &root,const string &id,
+                         const storage::Payload &payload,const string &digest,const string *prior_menu) {
     Volume b(boot),m(modules);
     auto menu=storage::parse_menu(prior_menu?*prior_menu:read_file(storage::checked(boot,"extlinux/extlinux.conf"),65536));
     string label="rockchip-kernel-"+id,append;
@@ -89,7 +89,11 @@ json install_plan(const Path &boot,const Path &modules,const Path &root,const st
     add("uinitrd","INITRD",payload.initrd);
     add("dtb","FDT",payload.dtb);
     size_t inodes=4;
-    for (auto &item:fs::recursive_directory_iterator(root/payload.modules)) {
+    // A retry after rename still needs the reserves, but not a second tree.
+    string verified;
+    if (fs::exists(fs::symlink_status(modules/id))) {
+        verified=install_modules(modules,root,payload,id,digest,true);
+    } else for (auto &item:fs::recursive_directory_iterator(root/payload.modules)) {
         struct stat st{};
         if (++inodes>20004 || interrupted() || lstat(item.path().c_str(),&st) ||
             (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) || st.st_size<0)
@@ -99,12 +103,12 @@ json install_plan(const Path &boot,const Path &modules,const Path &root,const st
     bool shared=b.device==m.device;
     bool ok=b.usable(8) && m.usable(inodes+(shared?8:0)) &&
         (shared?std::min(b.free,m.free)>=need+root_need:b.free>=need && m.free>=root_need);
-    return {{"would_install",targets},{"sizes_bytes",sizes},{"required_boot_mib",(need+mib-1)/mib},
+    return {json{{"would_install",targets},{"sizes_bytes",sizes},{"required_boot_mib",(need+mib-1)/mib},
         {"available_boot_mib",b.free/mib},{"extlinux_entry",entry},{"current_default",menu.selected},
         {"default_will_change",false},{"labels_after",labels},{"rollback_backend","RAW_REDUNDANT"},
         {"required_boot_bytes",need},{"available_boot_bytes",b.free},{"required_rootfs_bytes",root_need},
         {"available_rootfs_bytes",m.free},{"module_count",payload.module_count},{"required_module_inodes",inodes},
-        {"shared_filesystem",shared},{"space_ok",ok}};
+        {"shared_filesystem",shared},{"space_ok",ok}},verified};
 }
 
 int plan_query(const Path &dir,const Path &boot,const Path &modules,const string &id,bool machine) {
@@ -113,9 +117,10 @@ int plan_query(const Path &dir,const Path &boot,const Path &modules,const string
     struct stat st{};
     if (fstat(lockfd.get(),&st) || !S_ISREG(st.st_mode) || st.st_nlink!=1 || flock(lockfd.get(),LOCK_SH|LOCK_NB))
         throw std::runtime_error("unsafe or busy OTA lock");
-    auto payload=staged_payload(dir,snapshot(dir),id);
+    auto state=snapshot(dir);
+    auto payload=staged_payload(dir,state,id);
     json p;
-    try { p=install_plan(boot,modules,dir/"staging"/id,id,payload); }
+    try { p=install_plan(boot,modules,dir/"staging"/id,id,payload,state.at("bundle_sha256").get<string>()).details; }
     catch (const Conflict &e) { log_error(e.what()); return 5; }
     bool ok=p.at("space_ok");
     if (machine) print_json(p);

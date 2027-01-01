@@ -12,8 +12,9 @@ std::string install_modules(const Path &modules,const Path &root,const storage::
                             const std::string &id,const std::string &digest,bool verify_only=false);
 struct Conflict : std::runtime_error { using std::runtime_error::runtime_error; };
 json install_boot(const Path &boot,const Path &root,const storage::Payload &payload,bool verify_only=false);
-json install_plan(const Path &boot,const Path &modules,const Path &root,const std::string &id,const storage::Payload &payload,
-                  const std::string *prior_menu=nullptr);
+struct InstallPlan { json details; std::string verified_modules; };
+InstallPlan install_plan(const Path &boot,const Path &modules,const Path &root,const std::string &id,
+                         const storage::Payload &payload,const std::string &digest,const std::string *prior_menu=nullptr);
 int plan_query(const Path &dir,const Path &boot,const Path &modules,const std::string &id,bool machine);
 std::string stable_uuid(const std::string &args);
 std::string mounted_uuid(const std::string &append);

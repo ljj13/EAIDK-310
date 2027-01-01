@@ -1,6 +1,7 @@
 #include "ota_auth.hpp"
 #include "ota_retire.hpp"
 #include <sys/file.h>
+#include <sys/statvfs.h>
 #include "ota_trial.hpp"
 #include "ota_health.hpp"
 #include "ota_bundle.hpp"
@@ -15,6 +16,17 @@ static eaidk::Path pending;
 static int health_checks,syncs;
 static std::string failure;
 extern "C" int __real_fsync(int);
+extern "C" int __real_statvfs(const char *,struct statvfs *);
+extern "C" int __wrap_statvfs(const char *path,struct statvfs *info) {
+    int rc=__real_statvfs(path,info);
+    if (!rc && failure.starts_with("limited")) {
+        info->f_bavail=(5*1024*1024)/info->f_frsize;
+        info->f_favail=12;
+        if (failure=="limited-bytes") --info->f_bavail;
+        if (failure=="limited-inodes") --info->f_favail;
+    }
+    return rc;
+}
 extern "C" int __real_unlink(const char *);
 extern "C" int __wrap_unlink(const char *path) {
     if (failure=="retire-crash" && std::string_view(path).contains("/Image-")) {
@@ -25,6 +37,8 @@ extern "C" int __wrap_unlink(const char *path) {
 }
 extern "C" ssize_t __real_write(int,const void *,size_t);
 extern "C" int __wrap_fsync(int fd) {
+    if (failure=="modules-published" && std::filesystem::equivalent(
+            "/proc/self/fd/"+std::to_string(fd),image.parent_path().parent_path()/"modules")) _exit(78);
     if (failure=="before-menu" &&
         std::filesystem::read_symlink("/proc/self/fd/"+std::to_string(fd)).parent_path()==image.parent_path()/"extlinux") _exit(77);
     if (failure=="prune-sync" && ++syncs==4) {errno=EIO; return -1;}
@@ -198,6 +212,8 @@ int main(int argc,char **argv) try {
     }
     std::vector<std::string_view> args(argv+1,argv+argc);
     if (args.size()>3 && args[2]=="--boot-dir") image=eaidk::Path(args[3])/"raw";
+    if (!image.empty() && std::filesystem::exists(image.parent_path()/"install-fault"))
+        failure=eaidk::read_file(image.parent_path()/"install-fault");
     if (!image.empty() && std::filesystem::exists(image.parent_path()/"prune-fault")) {
         pending=eaidk::Path(args[1])/".prune-intent";
         failure=eaidk::read_file(image.parent_path()/"prune-fault");

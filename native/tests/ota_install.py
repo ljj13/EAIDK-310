@@ -13,7 +13,8 @@ rollback = sys.argv[1].removeprefix('--rollback-') if sys.argv[1].startswith('--
 writing = sys.argv[1] == '--retire-write'
 retire = writing or sys.argv[1] == '--retirement-gate'
 routes = reconcile or rollback or retire or sys.argv[1] == '--routes'
-if routes:
+retry_install = sys.argv[1] == '--retry'
+if routes or retry_install:
     del sys.argv[1]
 native = [*sys.argv[1:-1], 'ota']
 test = [*sys.argv[1:-2], sys.argv[-1]]
@@ -674,6 +675,35 @@ with tempfile.TemporaryDirectory() as tmp:
             assert not p.stdout
 
     contract(False)
+    if retry_install:
+        fault = boot/'install-fault'
+        before = meta.read_bytes()
+        fault.write_text('limited')
+        run(install, code=1)
+        assert not (modules/release).exists()
+        fault.write_text('modules-published')
+        run(install, code=78)
+        index = modules/release/'modules.dep'
+        inode = index.stat().st_ino
+        for mode in ('limited-bytes', 'limited-inodes'):
+            fault.write_text(mode)
+            run(install, code=1)
+        assert meta.read_bytes() == before and raw.read_bytes() == original and conf.read_text() == menu
+        fault.write_text('limited')
+        plan = json.loads(run('--json', 'plan-install', release, cmd=native))
+        assert plan['required_rootfs_bytes'] == 4 << 20 and plan['required_module_inodes'] == 4
+        saved = index.read_bytes()
+        index.write_bytes(saved+b'!')
+        run('--json', 'plan-install', release, cmd=native, code=1)
+        run(install, code=1)
+        assert meta.read_bytes() == before and index.read_bytes() == saved+b'!'
+        index.write_bytes(saved)
+        run(install)
+        assert index.stat().st_ino == inode and raw.read_bytes() == original and conf.read_text() == menu
+        fault.unlink()
+        entry = json.loads(meta.read_text())['candidate_identity']
+        contract(True)
+        sys.exit(0)
     for cmd in (install, install, install+'-hang-test'):
         out = run(cmd)
         data = json.loads(meta.read_text())

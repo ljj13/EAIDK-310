@@ -31,7 +31,7 @@ int install_candidate(const Settings &opts,const Path &dir,const Path &boot,cons
     if (!authorized(opts,state,stable)) return 3;
     auto payload=staged_payload(dir,state,id);
     auto root=dir/"staging"/id;
-    auto plan=install_plan(boot,modules,root,id,payload);
+    auto [plan,verified]=install_plan(boot,modules,root,id,payload,digest);
     if (plan.at("current_default")!=stable || !plan.at("space_ok").get<bool>()) return 1;
     auto append=plan.at("extlinux_entry").at("APPEND").get<string>();
     auto disk=install_disk(boot,modules,append);
@@ -43,7 +43,7 @@ int install_candidate(const Settings &opts,const Path &dir,const Path &boot,cons
     };
     if (!gate()) return 3;
     auto tree=modules/id;
-    if (std::filesystem::exists(tree)) install_modules(modules,root,payload,id,digest,true);
+    if (std::filesystem::exists(tree)!=!verified.empty()) return 5;
     auto installed=install_boot(boot,root,payload);
     if (!gate()) return 3;
     installed[tree.string()]=install_modules(modules,root,payload,id,digest);

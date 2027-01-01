@@ -105,7 +105,7 @@ static Candidate checked_install(const Path &dir,const Path &boot,const Path &mo
     };
     trusted_menu(menu);
     const auto original=read_file(menu,65536);
-    const auto plan=install_plan(boot,modules,root,id,payload,prior_menu);
+    const auto [plan,verified]=install_plan(boot,modules,root,id,payload,digest,prior_menu);
     auto conf=candidate(boot,plan,id,digest,running_uuid,false);
     if (identity!=conf.identity) conf=candidate(boot,plan,id,digest,running_uuid,true);
     check(identity==conf.identity && record.at(conf.path.string())==conf.identity.at("conf_sha256"));
@@ -119,7 +119,7 @@ static Candidate checked_install(const Path &dir,const Path &boot,const Path &mo
         const auto &saved=record.at((boot/name.substr(5)).string());
         check(saved==hash || saved==hash+" (unchanged)");
     }
-    check(record.at((modules/id).string())==install_modules(modules,root,payload,id,digest,true));
+    check(!verified.empty() && record.at((modules/id).string())==verified);
     trusted_menu(menu);
     trusted_menu(conf.path);
     check(!interrupted() && read_file(menu,65536)==original);
