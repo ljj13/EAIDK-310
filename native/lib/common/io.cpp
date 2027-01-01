@@ -14,6 +14,10 @@ namespace eaidk {
 }
 Fd::Fd(int value) : fd(value) { if (fd < 0) fail("open"); }
 Fd::~Fd() { if (fd >= 0) ::close(fd); }
+void Fd::close_checked() {
+    // Linux releases the descriptor even on a late I/O error. Never retry it.
+    if (::close(std::exchange(fd, -1))) fail("close");
+}
 void require_root() {
     if (getuid() != 0 || geteuid() != 0) throw std::runtime_error("root required");
 }
@@ -89,6 +93,7 @@ void replace_file(const Path &path, std::string_view data) {
             data.remove_prefix(static_cast<size_t>(n));
         }
         if (fsync(f.get())) fail("file sync");
+        f.close_checked();
         if (renameat(parent.get(), tmp.c_str(), parent.get(), name.c_str())) fail("rename");
     } catch (...) {
         unlinkat(parent.get(), tmp.c_str(), 0);

@@ -16,6 +16,7 @@ public:
     Fd &operator=(const Fd &) = delete;
     Fd(Fd &&other) noexcept : fd(std::exchange(other.fd, -1)) {}
     int get() const noexcept { return fd; }
+    void close_checked();
 };
 Fd lock(const Path &path);
 std::string read_file(const Path &path, size_t limit = 1024*1024);
