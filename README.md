@@ -3,13 +3,14 @@
 | | |
 | --- | --- |
 | Board | OpenAILab EAIDK-310 · Rockchip RK3328 · 1 GiB · HBD08G 8 GiB eMMC |
-| OS | Debian 13.8 |
-| **Stable kernel** | **6.18.71-eaidk310-wifi3** (extlinux default) |
+| CPU / OS | 4 × Cortex-A53 · Debian 13 ARM64 |
+| **Stable kernel** | **6.18.71-eaidk310-wifi3** (Linux 6.18 LTS, extlinux default) |
+| Remote access | WireGuard over WSS (strict TLS) · Tailscale · SSH |
 | Previous known-good | 6.18.55-eaidk310-wifi3 |
 | Rescue | 6.12.108-eaidk310-zramfix1 |
 | Historical | 6.12.111-eaidk310-zramfix1 (source/release archive) |
 | Bootloader | U-Boot 2024.07-rc1 **failsafe-raw** (raw dual-copy bootstate + trial watchdog) |
-| Only supported OTA bootstate backend | **RAW_REDUNDANT** |
+| Only supported OTA bootstate backend | **RAW_REDUNDANT**, ABI v1 |
 | Hang recovery | DesignWare hardware watchdog (28.6 s) armed on candidate trials only |
 | Kernel OTA | RAW trial and recovery; local authorization required for boot mutations |
 
@@ -18,7 +19,7 @@ Match the **full** kernel release: the v2026.10.07 zramfix1 bundle is not
 the wifi3 fallback. The unchanged U-Boot assets are in
 [v2026.10.06](https://github.com/ljj13/EAIDK-310/releases/tag/v2026.10.06).
 
-## Native system utilities — validated on EAIDK-310
+## Native system utilities: deployed build vs. main
 
 [`native/`](native/) implements a BusyBox-style multicall program, not a
 BusyBox fork. Five C++23 applets share a C23 RAW-only bootstate library;
@@ -28,10 +29,33 @@ same-kernel trial verified watchdog handoff, commit and normal reboot.
 Legacy programs remain available for rollback. **No automatic deployment.**
 Use [privileged read-only checks](docs/native.md#on-device-validation) for OTA state.
 
-See [Native build and test guide](docs/native.md) for the pinned GNU AArch64
+See [Native build and test guide](docs/native.md) for the pinned GNU16 AArch64
 toolchain, CMake/Ninja, Cortex-A53 QEMU, fault injection and package layout.
 [Native utilities CI](https://github.com/ljj13/EAIDK-310/actions/workflows/native.yml)
 publishes inactive candidates, not kernel releases or evidence of board trials.
+
+On main, `eaidk-versions` can switch a **separate** store of verified main
+executables without running a damaged one. It does not switch the watchdog
+feeder. The [experimental rescue TF builder](rescue/native_tf.py) supplies
+an offline console and its own runtime. Image inspection and QEMU user-mode
+tests do not establish that the board can boot this card. Keep independent
+recovery media and the legacy fallback until physical validation.
+
+### Cortex-A53 measurements
+
+Warm medians in ms on the reference board, alternating before/after order
+after one initial pair. Each row compares the individual change against its
+own baseline, not the final package against the deployed release.
+
+| Operation | Pairs | Before | After |
+| --- | ---: | ---: | ---: |
+| `health status` (one systemd snapshot) | 30 | 134.28 | 88.06 |
+| Offline inventory, all three roles (8,286 modules) | 12 | 1184.22 | 695.80 |
+| WG unit queries only (8 → 2 systemctl calls) | 15 | 375.41 | 125.94 |
+
+These are not end-to-end measurements of privileged `ota audit`, `ota
+inventory` or `wg status`. The offline check still reads the boot files;
+the WG measurement excludes TLS and data-plane probes.
 
 ## OTA flow
 
@@ -44,7 +68,7 @@ verify bundle (22 checks, manifest-exhaustive)
   -> reboot
   -> trial boot: hardware watchdog armed, bootcount incremented
   -> health (critical boot + remote/network layers)
-  -> commit  (clear trial, promote extlinux default)
+  -> commit  (promote extlinux default, then clear trial for a new kernel)
   -> ordinary reboot and audit before retiring obsolete releases
 ```
 
@@ -54,7 +78,7 @@ Failure handling:
 candidate panic / hang / userspace failure
   -> hardware watchdog reset (or panic reset)
   -> bootcount exceeds bootlimit
-  -> altbootcmd -> stable extlinux DEFAULT (not yet promoted)
+  -> altbootcmd -> extlinux DEFAULT (old stable before menu promotion)
   -> network + Tailscale come back automatically
 ```
 
@@ -104,15 +128,13 @@ bootloader/   U-Boot v2024.07-rc1 pipeline: source lock, patches
 custom-src/   human-readable mirror of the project-owned C/DTS sources
               (byte-exact vs the patch stack; see below)
 native/       multicall utilities, RAW library, feeder and offline tests
-ota/          eaidk-ota (verify/stage/install/arm/health/commit) and
-              eaidk-bootstate (raw bootstate operator)
+ota/          legacy reference tools, differential tests and runbooks
 hardware/     board hardware notes (ST7789 display experiment)
 tools/        eMMC backup/flash libs, serial capture, U-Boot packaging
 tests/        release/publication gates
 docs/         build, recovery and status documentation
 evidence/     machine-readable acceptance records
-rescue/       rescue asset verification (legacy 6.8.4 baseline is
-              historical, not a current rescue path)
+rescue/       experimental native TF builder and historical asset checks
 ```
 
 Historical releases and per-release metadata live on
@@ -155,6 +177,7 @@ in [docs/P7-BUILD-PIPELINE-AUDIT.md](docs/P7-BUILD-PIPELINE-AUDIT.md).
 
 ## Quick start
 
+* With the [SDK and prerequisites](docs/native.md), run `make native-verify` then `make native-package` from a Linux ext4 checkout.
 * Build [6.18.71 wifi3](kernel/linux-6.18.71-eaidk310-wifi3/): `sudo python3 tools/release-kernel.py 6.18.71-eaidk310-wifi3` on a provisioned Linux host
 * OTA framework and runbooks: [ota/README.md](ota/README.md)
 * U-Boot failsafe-raw build and patch stack: [bootloader/u-boot-eaidk310/](bootloader/u-boot-eaidk310/)
@@ -171,10 +194,14 @@ backup/recovery procedure (see [recovery boundaries](docs/emmc-recovery.md)).
 
 ## Hardware status (6.18.71)
 
-Verified: eMMC boot, Ethernet, zram (LZ4), watchdog handoff and remote access.
-The wifi3 suffix preserves the SDIO 1-bit and power sequencing changes;
-onboard Wi-Fi and Bluetooth remain unresolved. No new physical qualification
-of USB3/UAS, HDMI, audio, GPU, battery-backed RTC or ST7789 is claimed.
+| Feature | Evidence / limitation |
+| --- | --- |
+| eMMC, Ethernet, zram (LZ4), remote access | Verified on the reference board |
+| Trial watchdog | Handoff verified; no new native no-feed test on this build |
+| CYW43455 Wi-Fi / Bluetooth | Unresolved hardware issue; wifi3 denotes SDIO 1-bit and power sequencing changes, not working radio support |
+| USB3 / UAS | External data path unverified |
+| Native rescue TF | Experimental; physical boot not tested |
+| HDMI, audio, GPU, battery-backed RTC, ST7789 | Not qualified on this kernel |
 
 ## Incident note
 

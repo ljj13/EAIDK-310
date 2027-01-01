@@ -39,7 +39,8 @@ pkg="$out/candidate-$(git rev-parse HEAD)"
 
 The tar.zst and arm64 deb carry the same `usr/local` layout under
 `/opt/eaidk-native-candidate`. `bin/eaidk` dispatches by subcommand or by
-five `sbin/eaidk-*` symlinks. `sbin/eaidk-trial-feed` is a separate ELF.
+five `sbin/eaidk-*` symlinks. `sbin/eaidk-trial-feed` and
+`sbin/eaidk-versions` are independent executables.
 The package does not activate units, replace commands or migrate state.
 `build.json` records revision, flags, hashes and links; `runtime.json` lists
 shared libraries and feature-specific tools. Debug files are separate.
@@ -52,6 +53,27 @@ export DESTDIR="$(mktemp -d)"
 make native-install-staging && make native-uninstall-staging && rmdir "$DESTDIR"
 unset DESTDIR
 ```
+
+## Offline version recovery (candidate builds)
+
+Use a dedicated absolute store with trusted ownership and no group or world
+write access along the path. Obtain the main ELF SHA256 from an independently
+authenticated source. A digest alone does not prove origin or boot health.
+Run the helper from a known-good runtime, not via the selected executable.
+
+| `eaidk-versions STORE …` | Effect |
+| --- | --- |
+| `list` / `check` | Show selected and installed digests / validate link and retained slots |
+| `install SOURCE SHA256` / `verify SHA256` | Copy a main ELF into a digest slot / verify that slot |
+| `activate SHA256` | Persist the selection, then atomically switch `STORE/eaidk` |
+| `repair CURRENT_SHA256` | Rebuild a missing or stale link after an interrupted activation |
+| `rollback PREVIOUS_SHA256` | Select the verified previous slot; the failed slot is not a fallback |
+| `remove SHA256` | Remove an inactive slot only |
+
+Restore a second known-good version after rollback. If the selection record
+itself fails validation, stop and recover from authenticated media. The helper
+does not repair shared libraries, change system links, activate a feeder or
+modify kernel OTA state. The deployed build below predates this layout.
 
 ## On-device validation
 
