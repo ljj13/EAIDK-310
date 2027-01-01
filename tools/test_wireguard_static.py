@@ -8,6 +8,16 @@ ROOT = Path(__file__).resolve().parent / "wireguard"
 
 
 class TestWireGuardAssets(unittest.TestCase):
+    def test_board_preserves_native_manager(self):
+        board = (ROOT / 'install-board.sh').read_text(encoding='utf-8')
+        self.assertFalse(any('install ' in line and '/usr/local/sbin/eaidk-wg' in line
+                             for line in board.splitlines()))
+        preflight = board.split('if [[ ! -f "$ENV_FILE" ]]', 1)[0]
+        self.assertIn('/usr/local/sbin/eaidk-wg -ef /usr/local/bin/eaidk', preflight)
+        self.assertIn('/usr/local/bin/eaidk --version', preflight)
+        self.assertIn('ExecStart=/usr/local/sbin/eaidk-wg policy guard', board)
+        self.assertNotIn('ExecStart=/usr/local/sbin/wg-eaidk-policy.sh guard', board)
+
     def test_strict_wss_is_mandatory_and_service_scoped(self):
         board = (ROOT / 'install-board.sh').read_text(encoding='utf-8')
         server = (ROOT / 'install-server.sh').read_text(encoding='utf-8')

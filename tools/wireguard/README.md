@@ -26,10 +26,12 @@ Endpoint 127.0.0.1:51819  ── wstunnel client ── IPv6 TCP/443 WSS ── 
 | `install-server.sh` | 腾讯云端幂等安装：固定版本/哈希 wstunnel、独立密钥、仅 `/32` peer、转发/NAT、双栈 SSH socket |
 | `install-board.sh` | 开发板幂等安装：内核 WireGuard、WSS 客户端、按连接标记选路、健康守护 timer |
 | `server/wg-eaidk-firewall.sh` | 仅管理自有 `inet wg_eaidk` 表；`apply` / `remove` |
-| `board/wg-eaidk-policy.sh` | `apply` / `remove` / `guard`；守护只在隧道健康时启用出口，不可用时撤回自有策略 |
+| `board/wg-eaidk-policy.sh` | 旧策略回退及离线测试参考；新板端安装不再部署此脚本，使用原生 `eaidk-wg policy guard` |
 | `board/nft-wg-policy.nft` | 板端只读 IPv4/RFC1918 例外的连接标记规则 |
-| `eaidk-wg` | 安装后的 `status`、`recover`、`uninstall --yes`；状态不打印私钥 |
+| `eaidk-wg` | 本目录 Shell 管理器仅供服务器安装与测试参考，板端使用 Native Full 的同名入口 |
 | `examples/` | 仅含占位值：两端环境变量、WireGuard 配置模板 |
+
+板端先从可信产物安装并核验 Native Full，确保 `/usr/local/sbin/eaidk-wg` 和 `/usr/local/bin/eaidk` 指向同一可执行文件。`install-board.sh` 在修改配置前检查此前提，不负责切换版本，也不移除既有回退脚本。旧版切换流程依赖原始策略 unit；重装前另行核验回退方案，不要在唯一管理链路上重装。
 
 `eaidk-health wireguard` 同时复用现有健康工具输出机器可读 JSON。运行时需 root 读取 `wg` 与 nft；无权时明确返回 `available=false, permission_required=true`，不伪造健康。
 

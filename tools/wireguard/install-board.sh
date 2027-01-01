@@ -13,6 +13,14 @@ say() { printf '[p11-board] %s\n' "$*"; }
 die() { printf '[p11-board] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "run as root"
 
+# The board manager belongs to Native Full, not to transport provisioning.
+[[ -f /usr/local/bin/eaidk && -x /usr/local/bin/eaidk &&
+   /usr/local/sbin/eaidk-wg -ef /usr/local/bin/eaidk &&
+   $(stat -Lc '%u:%a' /usr/local/bin/eaidk) =~ ^0:7[05][05]$ ]] ||
+  die 'install and verify Native Full with its eaidk-wg alias first'
+version=$(/usr/local/bin/eaidk --version) || die 'native manager unavailable'
+[[ $version == 'eaidk '*" Full "* ]] || die 'Native Full required'
+
 if [[ ! -f "$ENV_FILE" ]]; then
   install -d -m 700 /etc/eaidk-wg
   install -m 600 "$SCRIPT_DIR/examples/board.env.example" "$ENV_FILE"
@@ -79,9 +87,6 @@ openssl x509 -in "$ca" -noout -checkend 2592000 || die 'CA unreadable or expirin
 install -d -m 700 /etc/eaidk-wg /etc/wireguard "$BACKUP" /etc/eaidk-wg/empty-trust
 install -d -m 755 "$LIB"
 install -m 644 "$SCRIPT_DIR/board/nft-wg-policy.nft" "$LIB/nft-wg-policy.nft"
-install -m 755 "$SCRIPT_DIR/board/wg-eaidk-policy.sh" "$LIB/wg-eaidk-policy.sh"
-ln -sfn "$LIB/wg-eaidk-policy.sh" /usr/local/sbin/wg-eaidk-policy.sh
-if [[ -f "$SCRIPT_DIR/eaidk-wg" ]]; then install -m 755 "$SCRIPT_DIR/eaidk-wg" /usr/local/sbin/eaidk-wg; fi
 printf 'board\n' > /etc/eaidk-wg/role
 chmod 644 /etc/eaidk-wg/role
 
@@ -192,7 +197,7 @@ if printf '%s\n' \
   'After=wg-quick@'"$WG_IFACE"'.service wg-eaidk-wstunnel.service' \
   '[Service]' \
   'Type=oneshot' \
-  'ExecStart=/usr/local/sbin/wg-eaidk-policy.sh guard' | render /etc/systemd/system/wg-eaidk-policy.service 644; then unit_changed=1; fi
+  'ExecStart=/usr/local/sbin/eaidk-wg policy guard' | render /etc/systemd/system/wg-eaidk-policy.service 644; then unit_changed=1; fi
 if printf '%s\n' \
   '[Unit]' \
   'Description=Supervise EAIDK P11 WireGuard and restore main-table IPv4 on failure' \
