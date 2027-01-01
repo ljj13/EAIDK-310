@@ -59,16 +59,26 @@ struct Routes {
     }
     bool remove() const {
         bool ok=nft("destroy");
+        const Command source_rule{"90:","from",board,"lookup","66"};
+        const Command mark_rule{"100:","from","all","fwmark","0x66","lookup","66"};
         for (int i=0;i<8;++i) {
             auto rules=ip({"rule","show"});
             if (!rules.ok()) return false;
-            bool source=contains(rules,{"90:","from",board,"lookup","66"});
-            bool mark=contains(rules,{"100:","from","all","fwmark","0x66","lookup","66"});
+            bool source=contains(rules,source_rule);
+            bool mark=contains(rules,mark_rule);
             if (!source && !mark) {
                 auto all=ip({"route","show","table","all"});
                 if (!all.ok()) return false;
                 if (contains(all,{"table","66"}) && !ip({"route","flush","table","66"}).ok()) return false;
-                return ok;
+                // Other network managers do not hold our lock. Verify withdrawal
+                // after the last mutation; do not chase a competing writer.
+                if (!ok) return false;
+                auto routes=ip({"route","show","table","all"});
+                auto final_rules=ip({"rule","show"});
+                auto tables=m.exec({"/usr/sbin/nft","list","tables"},3s);
+                return routes.ok() && !contains(routes,{"table","66"}) && final_rules.ok() &&
+                    !contains(final_rules,source_rule) && !contains(final_rules,mark_rule) &&
+                    tables.ok() && !contains(tables,{"table","inet","wg_eaidk_policy"});
             }
             if (source && !ip({"rule","del","pref","90","from",board,"lookup","66"}).ok()) ok=false;
             if (mark && !ip({"rule","del","pref","100","fwmark","0x66","lookup","66"}).ok()) ok=false;
