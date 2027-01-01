@@ -168,11 +168,27 @@ Json Source::disk() const {
     return data;
 }
 Json Source::status() const {
-    auto r=cmd({"systemctl","list-units","--type=service","--state=running","--no-legend","--plain"});
-    Json count=nullptr;
-    if (r.ok()) count=std::ranges::count_if(lines(r.out),[](auto &v){ return !trim(v).empty(); });
+    // One snapshot: failed is an active state; running is a substate.
+    auto r=cmd({"systemctl","list-units","--state=running,failed","--full","--no-legend","--plain"});
+    Words units;
+    size_t running=0;
+    bool valid=r.ok() && !r.out.contains('\0');
+    if (valid) for (auto &line:lines(r.out)) {
+        auto fields=split(line);
+        if (fields.empty()) continue;
+        if (fields.size()<4) { valid=false; break; }
+        if (fields[2]=="failed") units.push_back(fields[0]);
+        else if (fields[3]!="running") { valid=false; break; }
+        if (fields[3]=="running" && fields[0].ends_with(".service")) ++running;
+    }
+    Json failures={{"count",nullptr},{"units",Words{}}},count=nullptr;
+    if (valid) {
+        failures["count"]=units.size();
+        failures["units"]=std::move(units);
+        count=running;
+    }
     return {{"identity",identity()},{"cpu",cpu(*this)},{"memory",memory(*this)},{"zram",zram(*this)},
-            {"thermal",thermal()},{"failed_units",failed()},{"disk",disk()},{"running_services",count}};
+            {"thermal",thermal()},{"failed_units",failures},{"disk",disk()},{"running_services",count}};
 }
 static Json timing(const Source &src) {
     Json data={{"firmware_s",nullptr},{"analyze",nullptr},{"multi_user_s",nullptr},{"userspace_detail",nullptr}};

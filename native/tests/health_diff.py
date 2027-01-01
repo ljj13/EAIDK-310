@@ -28,6 +28,7 @@ def collect(view):
 
 failed = 'systemctl list-units --failed --no-legend --plain'
 running = 'systemctl list-units --type=service --state=running --no-legend --plain'
+combined = 'systemctl list-units --state=running,failed --full --no-legend --plain'
 
 
 def check(view):
@@ -58,12 +59,19 @@ with tempfile.TemporaryDirectory() as tmp:
     for k in ('PROC','SYS','VAR','ETC','RUN'):
         scope[k] = str(root / k.lower())
     with patch.dict(responses, {'systemctl failed --no-legend --plain': (1, ''),
-                                failed: (0, 'a.service loaded failed failed A')}):
+                                failed: (0, 'a.service loaded failed failed A'),
+                                combined: (0, 'a.service loaded failed failed A')}):
         assert collect('status')['failed_units'] == {'count': 1, 'units': ['a.service']}
-        responses[failed] = (0, '')
+        responses[combined] = (0, 'x.socket loaded active running socket\n'
+                                  'b.mount loaded failed failed mount\n'
+                                  'c.service loaded active running worker\n')
+        result = collect('status')
+        assert result['failed_units'] == {'count': 1, 'units': ['b.mount']}
+        assert result['running_services'] == 1
+        responses[failed] = responses[combined] = (0, '')
         assert collect('status')['failed_units'] == {'count': 0, 'units': []}
-        for rc in (1, 124):
-            responses[failed] = responses[running] = (rc, 'partial.service loaded')
+        for rc in (0, 1, 124):
+            responses[combined] = responses[failed] = responses[running] = (rc, 'partial.service loaded')
             result = collect('status')
             assert result['failed_units'] == {'count': None, 'units': []}
             assert result['running_services'] is None
@@ -140,6 +148,7 @@ with tempfile.TemporaryDirectory() as tmp:
         'df -k / /boot': (0,'Disk\n/dev/a 20 10 10 50% /\n/dev/b 10 4 6 40% /boot'),
         'systemctl failed --no-legend --plain': (1,'test.service loaded failed'),
         failed: (0,'test.service loaded failed'),
+        combined: (0,'test.service loaded failed failed X\na.service loaded active running A\nb.service loaded active running B\n'),
         'systemctl list-units --type=service --state=running --no-legend --plain': (0,'a\nb\n'),
         'systemctl is-active eaidk-ota-trial-feed': (3,''),
         'systemd-analyze': (0,'Startup finished in 3.17s (kernel) + 1.234s (initrd) + 7s (userspace)'),
