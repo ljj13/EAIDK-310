@@ -194,9 +194,13 @@ with tempfile.TemporaryDirectory() as tmp:
         responses['wg show wg-test public-key']=(1,'')
         check('wireguard')
         responses.update({'_root':True,'nft list table inet wg_eaidk_policy':(1,''),
+            'nft list tables':(0,'table inet other'), 'ip route show table wgexit':(0,''),
             'ip rule show':(0,'10: from all fwmark 0x80000 lookup 52'),
             '/usr/local/sbin/eaidk-wg diagnose':(1,'strict_process=yes\ntls_live=no\ntcp_2= a=b\ntcp_x=ignore\nextra=ignore')})
         check('wireguard')
+        for key in ('ip rule show','ip route show table wgexit','nft list table inet wg_eaidk_policy','nft list tables'):
+            with patch.dict(responses,{key:(124,'')}):
+                assert collect('wireguard')['wireguard']['egress']['state']=='degraded-or-unknown', key
         put('sys/class/net/wg-test/mtu','1280')
         responses.update({
             'systemctl is-active wg-quick@wg-test.service':(0,'active'),
@@ -214,6 +218,9 @@ with tempfile.TemporaryDirectory() as tmp:
             'nft list table inet wg_eaidk_policy':(0,''),
         })
         check('wireguard')
+        with patch.dict(responses,{'wg show wg-test transfer':(0,'d 2 4')}):
+            wg=collect('wireguard')['wireguard']
+            assert not any(p['fresh'] for p in wg['peers']) and wg['egress']['state']=='degraded-or-unknown'
         os.environ['EAIDK_HEALTH_WG_MAX_AGE']='179'
         check('wireguard')
         os.environ['EAIDK_HEALTH_WG_MAX_AGE']='180'

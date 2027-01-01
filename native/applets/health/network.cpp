@@ -1,4 +1,5 @@
 #include "health.hpp"
+#include "policy_probe.hpp"
 #include <cstdlib>
 #include <ctime>
 #include <map>
@@ -139,7 +140,7 @@ Json peers(const Source &s,const string &iface,int64_t limit) {
         auto stamp=p["latest_handshake_unix"].get<uint64_t>();
         auto age=now-std::min(now,stamp);
         p["handshake_age_seconds"]=age;
-        p["fresh"]=limit>=0 && age<=static_cast<uint64_t>(limit) &&
+        p["fresh"]=stamp<=now && limit>=0 && age<=static_cast<uint64_t>(limit) &&
             p["rx_bytes"].is_number_unsigned() && p["rx_bytes"].get<uint64_t>()>0 &&
             p["tx_bytes"].is_number_unsigned() && p["tx_bytes"].get<uint64_t>()>0;
     }
@@ -178,13 +179,15 @@ Json Source::wireguard() const {
         wg["peers"]=peers(*this,iface,limit.get<int64_t>());
     }
     bool rule=false,active=false;
-    for (auto &line:routes(cmd({"ip","rule","show"}))) {
+    auto rules=cmd({"ip","rule","show"});
+    for (auto &line:routes(rules)) {
         auto c=split(line);
         for (size_t i=3;i<c.size();++i) if (c[i-3]=="fwmark" && c[i-2]==mark && c[i-1]=="lookup" &&
             (c[i]=="wgexit" || c[i]=="66")) rule=true;
     }
     Json route=nullptr;
-    for (auto &line:routes(cmd({"ip","route","show","table","wgexit"}))) if (line.starts_with("default ")) {
+    auto table=cmd({"ip","route","show","table","wgexit"});
+    for (auto &line:routes(table)) if (line.starts_with("default ")) {
         route=line;
         auto c=split(line);
         for (size_t i=1;i<c.size();++i) if (c[i-1]=="dev" && c[i]==iface) active=true;
@@ -192,11 +195,12 @@ Json Source::wireguard() const {
     }
     auto nft=cmd({"nft","list","table","inet","wg_eaidk_policy"});
     Json present=nullptr;
-    if (root && nft.code!=127) present=nft.ok();
+    if (root && nft.ok()) present=true;
+    else if (root && policy_absent(nft,[&]{return cmd({"nft","list","tables"});})) present=false;
     bool healthy=std::ranges::any_of(wg["peers"],[](const Json &p){return p.at("fresh")==true;});
     string state="degraded-or-unknown";
     if (healthy && rule && active && present==true) state="active";
-    else if (!healthy && !rule && route.is_null() && present==false) state="original-ipv4-fallback";
+    else if (!healthy && rules.ok() && table.ok() && !rule && route.is_null() && present==false) state="original-ipv4-fallback";
     wg["egress"]={{"mark",mark},{"table","wgexit"},{"table_id",setting("EAIDK_HEALTH_WG_TABLE","66")},
         {"state",state},{"nft_table_present",present},{"fwmark_rule_present",rule},{"default_route",route},
         {"main_default_routes",routes(cmd({"ip","-4","route","show","default"}))},{"max_handshake_age_seconds",limit}};

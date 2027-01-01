@@ -1,4 +1,5 @@
 #include "gateway.hpp"
+#include "policy_probe.hpp"
 #include <algorithm>
 #include <charconv>
 #include <sstream>
@@ -77,29 +78,47 @@ int Monitor::status(std::ostream &out,int64_t now,const std::string &digest) con
     auto stamps=query({"/usr/bin/wg","show",dev,"latest-handshakes"});
     if (stamps.ok()) {
         auto field=[&](const std::string &key){return rows(text({"/usr/bin/wg","show",dev,key}));};
-        auto stamp=number<int64_t>(first(rows(stamps.out),1));
-        auto transfer=field("transfer");
-        auto rx=number<uint64_t>(first(transfer,1)),tx=number<uint64_t>(first(transfer,2));
+        auto handshakes=rows(stamps.out);
+        auto peer=first(handshakes,0);
+        auto select=[&](const Rows &data,size_t width){
+            std::vector<std::string> match;
+            for (const auto &row:data) if (!row.empty() && row.front()==peer) {
+                if (!match.empty() || row.size()!=width) return std::vector<std::string>{};
+                match=row;
+            }
+            return match;
+        };
+        auto handshake=select(handshakes,2);
+        auto stamp=handshake.empty()?0:number<int64_t>(handshake[1]);
+        auto transfer=select(field("transfer"),3);
+        auto rx=transfer.empty()?0:number<uint64_t>(transfer[1]);
+        auto tx=transfer.empty()?0:number<uint64_t>(transfer[2]);
+        auto endpoint=select(field("endpoints"),2);
         auto age=stamp && now>=0?now-stamp:-1;
         auto limit=number<int64_t>(get("WG_MAX_HANDSHAKE_AGE","180"));
         fresh=stamp && age>=0 && age<=limit && rx && tx;
         out<<"handshake_unix="<<(stamp?std::to_string(stamp):"never")<<" handshake_age_s="<<age
            <<" fresh="<<fresh<<" max_age_s="<<limit<<"\ntransfer_rx_bytes="<<rx<<" transfer_tx_bytes="<<tx
            <<"\nwg_allowed_ips="<<join(field("allowed-ips"),1,true,';')
-           <<"\nwg_local_endpoint="<<first(field("endpoints"),1)<<'\n';
+           <<"\nwg_local_endpoint="<<(endpoint.empty()?"":endpoint[1])<<'\n';
     } else out<<"peer=unavailable\n";
     if (cert.board) {
         auto mark=get("WG_MARK","0x66"),table=get("WG_TABLE_ID","66");
         out<<"policy_service="<<service("wg-eaidk-policy.service")<<" timer="<<service("wg-eaidk-policy.timer")<<'\n';
-        bool nft=query({"/usr/sbin/nft","list","table","inet","wg_eaidk_policy"}).ok();
-        bool rule=marked(rows(text({"/usr/sbin/ip","rule","show"})),mark,table);
-        auto routes=rows(text({"/usr/sbin/ip","route","show","table",table}));
+        auto lookup=query({"/usr/sbin/nft","list","table","inet","wg_eaidk_policy"});
+        bool nft=lookup.ok();
+        auto rules=query({"/usr/sbin/ip","rule","show"});
+        auto entries=query({"/usr/sbin/ip","route","show","table",table});
+        bool rule=rules.ok() && marked(rows(rules.out),mark,table);
+        auto routes=entries.ok()?rows(entries.out):Rows{};
         bool route=std::ranges::any_of(routes,[&](const auto &r){
             return r.size()>=3 && r[0]=="default" && r[1]=="dev" && r[2]==dev;
         });
         bool live=fresh && wg.starts_with("active/") && transport.starts_with("active/");
+        bool fallback=!live && rules.ok() && entries.ok() && !rule && routes.empty() &&
+            policy_absent(lookup,[&]{return query({"/usr/sbin/nft","list","tables"});});
         auto policy=live && nft && rule && route?"active":
-            !live && !nft && !rule && !route?"original-ipv4-fallback":"transition-or-degraded";
+            fallback?"original-ipv4-fallback":"transition-or-degraded";
         auto main=text({"/usr/sbin/ip","-4","route","show","default"});
         std::ranges::replace(main,'\n',';');
         out<<"ipv4_egress_policy="<<policy<<" nft="<<nft<<" rule="<<rule<<" route="<<route

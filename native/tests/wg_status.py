@@ -37,6 +37,7 @@ def compare(mode):
     add('wg show wg-eaidk allowed-ips', 'peer1\t0.0.0.0/0 ::/0\npeer2\t10.66.0.3/32')
     add('wg show wg-eaidk endpoints', 'peer1\t127.0.0.1:51819')
     add('nft list table inet wg_eaidk_policy', code=int(offline or mode == 'partial'))
+    add('nft list tables', 'table inet other')
     add('ip rule show', '' if offline else f'100:\tfrom all fwmark 0x66 lookup {table}')
     add('ip route show table 66', '' if offline else 'default dev wg-eaidk scope link')
     add('ip -4 route show default', 'default via 192.0.2.1 dev eth0\ndefault dev eth1')
@@ -64,6 +65,21 @@ def compare(mode):
         assert 'fresh=false' in old.stdout and 'fresh=true' in native.stdout
     else:
         assert native.stdout == old.stdout, (mode, native.stdout, old.stdout)
+    def probe(changes):
+        payload = json.dumps(dict(role=role, env=env, commands=cmds | changes))
+        result = subprocess.check_output(sys.argv[1:], input=payload, text=True, timeout=10)
+        assert 'peer1' not in result and 'peer2' not in result
+        return result
+    if mode == 'active':
+        key = 'wg show wg-eaidk transfer'
+        for row in ('peer2 1 2', 'peer1 1 2\npeer1 3 4', 'peer1 1 2 extra'):
+            out = probe({key: [0, row]})
+            assert 'fresh=false' in out and 'transfer_rx_bytes=0 transfer_tx_bytes=0' in out, out
+        assert 'fresh=true' in probe({key: [0, 'peer2 0 0\npeer1 1 2']})
+    if offline:
+        for key in ('nft list table inet wg_eaidk_policy', 'ip rule show', 'ip route show table 66', 'nft list tables'):
+            assert 'ipv4_egress_policy=transition-or-degraded' in probe({key: [124, '']})
+        assert 'ipv4_egress_policy=transition-or-degraded' in probe({'nft list tables': [0, 'table inet wg_eaidk_policy']})
 
 
 for case in ['active', 'absent', 'expired', 'never', 'partial', 'zero', 'server', 'server-disabled',
