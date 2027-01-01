@@ -124,6 +124,9 @@ static enum raw_error execute_request(const struct raw_request *r, struct raw_sn
     struct stat before, st;
     if (lstat(r->path, &before)) return RAW_IO;
     bool block = S_ISBLK(before.st_mode);
+    // Legacy callers may pass test images as devices, but the production
+    // node must always pass block identity checks, even for feeder reads.
+    if (!block && !strcmp(r->path,"/dev/mmcblk2")) return RAW_IDENTITY;
     if (expected && r->device != block) return RAW_IDENTITY;
     if (block) {
         if (!r->device || strcmp(r->path, "/dev/mmcblk2") || (write && (getuid() || geteuid())))

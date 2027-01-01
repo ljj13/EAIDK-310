@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #define PREFIX "eaidk_ota_trial="
+#define HANG "eaidk_ota_hang_test=1"
 #define SPACE " \r\n\t"
 
 static bool load(const char *path, char *buf, size_t capacity) {
@@ -20,6 +21,7 @@ static bool load(const char *path, char *buf, size_t capacity) {
     size_t n = 0;
     while (n < capacity) {
         ssize_t got = read(fd, buf+n, capacity-n);
+        if (got < 0 && errno == EINTR) continue;
         if (got < 0) { close(fd); return false; }
         if (!got) break;
         n += (size_t)got;
@@ -31,9 +33,9 @@ static bool load(const char *path, char *buf, size_t capacity) {
 
 // The OTA renderer creates exactly one candidate stanza. Do not accept a
 // commented marker, another stanza's APPEND, or duplicate trial identities.
-static bool matches(char *conf, const char *marker, const char *release) {
+static bool matches(char *conf, const char *marker, const char *release, bool hang) {
     const char *def = nullptr, *label = nullptr, *image = nullptr, *trial = nullptr;
-    bool append = false;
+    bool append = false, requested = false;
     char *lines = nullptr;
     for (char *line = strtok_r(conf, "\n", &lines); line; line = strtok_r(nullptr, "\n", &lines)) {
         char *rest = nullptr;
@@ -44,6 +46,10 @@ static bool matches(char *conf, const char *marker, const char *release) {
             append = true;
             for (char *v; (v = strtok_r(nullptr, SPACE, &rest));) {
                 if (*v == '#') break;
+                if (!strcmp(v,HANG)) {
+                    if (requested) return false;
+                    requested = true;
+                }
                 if (!strncmp(v, PREFIX, sizeof PREFIX-1)) {
                     if (trial) return false;
                     trial = v;
@@ -59,7 +65,7 @@ static bool matches(char *conf, const char *marker, const char *release) {
         if (*field || !(*field = strtok_r(nullptr, SPACE, &rest)) || strtok_r(nullptr, SPACE, &rest)) return false;
     }
     return def && label && !strcmp(def,label) && image && !strncmp(image,"/Image-",7) &&
-        !strcmp(image+7,release) && trial && !strcmp(marker,trial);
+        !strcmp(image+7,release) && trial && !strcmp(marker,trial) && requested==hang;
 }
 
 static int identify(bool *hang) {
@@ -67,7 +73,10 @@ static int identify(bool *hang) {
     if (!load("/proc/cmdline",cmd,sizeof cmd)) return 1;
     const char *trial = nullptr;
     for (char *v = strtok_r(cmd, SPACE, &rest); v; v = strtok_r(nullptr, SPACE, &rest)) {
-        if (!strcmp(v,"eaidk_ota_hang_test=1")) *hang = true;
+        if (!strcmp(v,HANG)) {
+            if (*hang) return 3;
+            *hang = true;
+        }
         if (strncmp(v,PREFIX,sizeof PREFIX-1)) continue;
         if (trial) return 3;
         trial = v;
@@ -80,7 +89,7 @@ static int identify(bool *hang) {
     if (!n || strncmp(value,sys.release,n) || value[n]!='@' || strlen(value+n+1)!=12 ||
         strspn(value+n+1,"0123456789abcdef")!=12 ||
         !load("/boot/extlinux/extlinux-candidate.conf",conf,sizeof conf) ||
-        !matches(conf,trial,sys.release)) return 3;
+        !matches(conf,trial,sys.release,*hang)) return 3;
     return -1;
 }
 

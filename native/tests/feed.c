@@ -22,6 +22,7 @@ static const char *cmd=MARK, *menu=MENU, *input;
 static int opened, closed, ticks, timeout=28, probes, fault, nw;
 static char trace[32];
 static jmp_buf held;
+static bool interrupt_read;
 enum { NO_OPEN=1, NO_IOCTL, NO_FIRST, NO_FEED, NO_MAGIC, NO_CLOSE, NO_CLOCK, NO_SLEEP, USER };
 
 uid_t __wrap_getuid(void) { return fault==USER ? 1000U : 0U; }
@@ -40,6 +41,7 @@ int __wrap_open(const char *path,int flags,...) {
 }
 ssize_t __wrap_read(int fd,void *out,size_t cap) {
     CHECK(fd==41);
+    if (interrupt_read) { interrupt_read=false; errno=EINTR; return -1; }
     size_t n=strlen(input);
     if (n>7) n=7;
     if (n>cap) n=cap;
@@ -122,7 +124,7 @@ int main(int argc,char **argv) {
     } else if (!strcmp(argv[1],"lifecycle")) {
         cmd=MARK " eaidk_ota_hang_test=10";
         for (timeout=28;timeout>0;timeout-=3) {
-            reset(); CHECK(!trial_feed());
+            reset(); interrupt_read=true; CHECK(!trial_feed() && !interrupt_read);
             CHECK(!strcmp(trace,"xxxxxxxxxxxV") && opened==1 && closed==1 && ticks==12);
         }
     } else if (!strcmp(argv[1],"faults")) {
@@ -134,6 +136,19 @@ int main(int argc,char **argv) {
         }
         reset(); timeout=0; CHECK(trial_feed()==1 && !strcmp(trace,"x"));
     } else if (!strcmp(argv[1],"hang")) {
+        cmd=MARK " eaidk_ota_hang_test=1";
+        menu=HEADER " APPEND eaidk_ota_hang_test=1 eaidk_ota_hang_test=1 " MARK "\n";
+        if (!setjmp(held)) CHECK(trial_feed()==3);
+        CHECK(!opened);
+        menu=MENU;
+        if (!setjmp(held)) CHECK(trial_feed()==3);
+        CHECK(!opened);
+        menu=HEADER " APPEND root=UUID=fake eaidk_ota_hang_test=1 " MARK "\n";
+        cmd=MARK;
+        CHECK(trial_feed()==3 && !opened);
+        cmd=MARK " eaidk_ota_hang_test=1 eaidk_ota_hang_test=1";
+        if (!setjmp(held)) CHECK(trial_feed()==3);
+        CHECK(!opened);
         cmd=MARK " eaidk_ota_hang_test=1";
         if (!setjmp(held)) { trial_feed(); abort(); }
         CHECK(!strcmp(trace,"x") && !closed && !probes && !ticks);

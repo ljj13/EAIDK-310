@@ -1,13 +1,24 @@
 // Compile the actual implementation into this test TU for private identity checks.
+#define _GNU_SOURCE
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <string.h>
+static char image_path[] = "/tmp/eaidk-img-XXXXXX";
+static const char *fixture_path(const char *path) {
+    return !strcmp(path,"/dev/mmcblk2") ? image_path : path;
+}
+#define open(path,flags) open(fixture_path(path),flags)
+#define lstat(path,st) lstat(fixture_path(path),st)
 #include "../lib/raw/media.c"
+#undef lstat
+#undef open
 #include <stdlib.h>
 #include <sys/wait.h>
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "%d: %s\n", __LINE__, #expr); exit(1); } } while (0)
 static enum { NONE, SHORT_READ, SHORT_WRITE, TORN, SYNC, WRONG, STOP, SECOND } fault;
 static unsigned writes;
-static char name[] = "/tmp/eaidk-img-XXXXXX";
-static struct raw_request req = {.path = name, .action = RAW_CLEAR};
+static struct raw_request req = {.path = image_path, .action = RAW_CLEAR};
 static struct raw_snapshot s;
 ssize_t __real_pread(int, void *, size_t, off_t);
 ssize_t __real_pwrite(int, const void *, size_t, off_t);
@@ -33,7 +44,7 @@ int __wrap_fsync(int fd) {
 static void reset(int fd, bool armed) {
     writes = 0;
     fault = NONE;
-    req = (struct raw_request){.path=name,.action=RAW_CLEAR};
+    req = (struct raw_request){.path=image_path,.action=RAW_CLEAR};
     uint8_t bytes[RAW_SIZE];
     raw_encode(bytes, &(struct raw_record){.sequence=77,.upgrade=armed});
     CHECK(__real_pwrite(fd, bytes, RAW_SIZE, offsets[0]) == RAW_SIZE);
@@ -52,6 +63,9 @@ static void transaction(int fd) {
     req.device = true;
     CHECK(raw_execute(&req,&s) == RAW_DENIED && !writes);
     req.allow_block_write = true;
+    // A device inspection must never confirm release from an image at the eMMC node.
+    struct raw_request probe = {.path="/dev/mmcblk2",.device=true,.action=RAW_INSPECT};
+    CHECK(raw_execute(&probe,&s)==RAW_IDENTITY && !writes);
     CHECK(raw_execute(&req,&s) == RAW_OK && writes == 1);
     committed();
     CHECK(s.pair.records[0].sequence == 77 && s.pair.records[1].sequence == 78);
@@ -152,8 +166,8 @@ static void race(int fd) {
     conditional(fd);
     reset(fd,false);
     char alias[128];
-    snprintf(alias,sizeof alias,"%s.alias",name);
-    CHECK(!link(name,alias));
+    snprintf(alias,sizeof alias,"%s.alias",image_path);
+    CHECK(!link(image_path,alias));
     req.path = alias;
     CHECK(!flock(fd,LOCK_EX));
     CHECK(raw_execute(&req,&s) == RAW_BUSY && !writes);
@@ -164,7 +178,7 @@ static void race(int fd) {
         pid_t pid = fork();
         CHECK(pid >= 0);
         if (!pid) {
-            if (i%2) req.path = name;
+            if (i%2) req.path = image_path;
             enum raw_error rc = raw_execute(&req,&s);
             _exit(rc == RAW_OK ? 0 : (rc == RAW_BUSY || rc == RAW_ARMED) ? 1 : 2);
         }
@@ -175,7 +189,7 @@ static void race(int fd) {
         wins += WEXITSTATUS(status) == 0;
     }
     CHECK(wins == 1 && !unlink(alias));
-    req.path = name;
+    req.path = image_path;
     req.action = RAW_INSPECT;
     CHECK(raw_execute(&req,&s) == RAW_OK && s.pair.records[1].sequence == 78 && s.pair.records[1].upgrade);
 }
@@ -214,7 +228,7 @@ static void sysfs_fixture(void) {
 }
 int main(int argc,char **argv) {
     CHECK(argc == 2);
-    int fd = mkstemp(name);
+    int fd = mkstemp(image_path);
     CHECK(fd >= 0);
     if (!strcmp(argv[1],"transaction")) transaction(fd);
     else if (!strcmp(argv[1],"race")) race(fd);
@@ -226,6 +240,6 @@ int main(int argc,char **argv) {
         req.path = "/dev/null";
         CHECK(raw_execute(&req,&s) == RAW_IDENTITY && !writes);
     } else return 2;
-    CHECK(!close(fd) && !unlink(name));
+    CHECK(!close(fd) && !unlink(image_path));
     return 0;
 }
