@@ -29,9 +29,11 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def board():
+def board(child=None):
     data = b'openailab,eaidk-310\0rockchip,rk3328\0'
-    tokens = words(1, 0, 3, len(data), 0)+data+words(1, 0, 2, 2, 9)
+    if child is None:
+        child = words(1)+b'soc\0'+words(2)
+    tokens = words(1, 0, 3, len(data), 0)+data+child+words(2, 9)
     keys = b'compatible\0'
     return words(0xd00dfeed, 56+len(tokens)+len(keys), 56, 56+len(tokens), 40, 17, 16, 0,
                  len(keys), len(tokens))+bytes(16)+tokens+keys
@@ -72,6 +74,8 @@ def fixture(parent, changes=None, report=None, special=''):
         manifest = b'{"files": [],'+manifest[1:]
     if special == 'deep':
         manifest = b'['*200+b']'*200
+    if special == 'nul':
+        manifest += b'\0junk'
     data['manifest.json'] = manifest
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w', format=tarfile.GNU_FORMAT) as tar:
@@ -110,6 +114,14 @@ def tests():
         check(msg, special=kind)
     check('wrong board', {dtb: original[dtb].replace(b'eaidk-310', b'eaidk-311')})
     check('DTB bounds', {dtb: original[dtb][:8]+words(0xffffffff)+original[dtb][12:]})
+    for broken in (words(0xdeadbeef), words(9), words(3, 4, 999, 0, 2),
+                   words(3, 0xffffffff, 0, 2), words(2, 2), b''):
+        check('DTB', {dtb: board(words(1)+b'soc\0'+broken)})
+    check('DTB', {dtb: board(words(1, 0, 2))})
+    check('DTB', {dtb: board(b'')})
+    check('DTB', {dtb: board()[:40]+bytes([1])*16+board()[56:]})
+    check(changes={dtb: board(words(1)+b'soc\0'+words(4,3,0,0,1)+b'cpu\0'+words(2,2))})
+    check('NUL', special='nul')
     check('unexpected payload path', {dtb.replace('-wifi3', ''): board()})
     check('Image architecture', {image: original[image].replace(b'wifi3', b'wifi2')})
     check('Image architecture', {image: original[image][:-1]})

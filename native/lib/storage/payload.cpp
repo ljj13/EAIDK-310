@@ -18,7 +18,9 @@ Json document(const Path &file) {
     std::vector<std::set<std::string>> keys;
     size_t events=0;
     using E=Json::parse_event_t;
-    return Json::parse(read_file(file,4*mib),[&](int depth,E event,Json &v){
+    auto bytes=read_file(file,4*mib);
+    require(!bytes.contains('\0'),"NUL in bundle metadata");
+    return Json::parse(bytes,[&](int depth,E event,Json &v){
         require(depth<24 && ++events<=200000,"oversized bundle metadata");
         if (event==E::object_start) keys.emplace_back();
         if (event==E::object_end) keys.pop_back();
@@ -38,21 +40,49 @@ void board(View blob) {
     require(blob.size()>=56 && be(blob,0)==0xd00dfeed && be(blob,4)==blob.size() && be(blob,20)==17,"DTB header");
     size_t start=be(blob,8),strings=be(blob,12),length=be(blob,36),names=be(blob,32);
     require(start>=56 && start%4==0 && start+length<=strings && strings+names<=blob.size(),"DTB bounds");
+    size_t reserve=be(blob,16);
+    require(reserve>=40 && reserve%8==0 && be(blob,24)<=17,"DTB reservation header");
+    for (;;reserve+=16) {
+        require(reserve+16<=start,"DTB reservation terminator");
+        if (blob.substr(reserve,16).find_first_not_of('\0')==View::npos) break;
+    }
     auto tree=blob.substr(start,length),pool=blob.substr(strings,names);
     require(be(tree,0)==1 && be(tree,4)==0,"DTB root node");
-    bool found=false;
-    size_t pos=8;
-    while (be(tree,pos)==3) {
-        size_t n=be(tree,pos+4),key=be(tree,pos+8);
-        pos+=12;
-        require(pos+n<=length && key<names,"DTB property bounds");
-        if (pool.substr(key).starts_with("compatible\0"sv)) {
+    bool found=false,child=false;
+    size_t pos=8,depth=1;
+    // Walk every token without recursion. After a child closes, the parent
+    // can have more children but cannot have any further properties.
+    while (depth) {
+        auto token=be(tree,pos);
+        pos+=4;
+        if (token==4) continue;
+        if (token==2) {
+            require(depth!=1 || child,"DTB missing child nodes");
+            --depth;
+            child=true;
+            continue;
+        }
+        if (token==1) {
+            auto end=tree.find('\0',pos);
+            require(depth<64 && end!=View::npos && end>pos && end-pos<=255,"DTB node name or depth");
+            pos=(end+4)&~size_t{3};
+            ++depth;
+            child=false;
+            continue;
+        }
+        require(token==3 && !child,"DTB structure token or property order");
+        size_t n=be(tree,pos),key=be(tree,pos+4);
+        pos+=8;
+        require(n<=length-pos && key<names,"DTB property bounds");
+        auto name=pool.substr(key,256);
+        require(name.front()!='\0' && name.contains('\0'),"DTB property name");
+        if (depth==1 && name.starts_with("compatible\0"sv)) {
             require(!found && tree.substr(pos,n)=="openailab,eaidk-310\0rockchip,rk3328\0"sv,"wrong board");
             found=true;
         }
         pos+=(n+3)&~size_t{3};
     }
-    require(found && be(tree,pos)==1 && length>=8 && be(tree,length-4)==9,"DTB root compatibility");
+    require(found && pos+4==length && be(tree,pos)==9,"DTB root compatibility or terminator");
 }
 uint32_t checksum(View bytes) {
     return static_cast<uint32_t>(crc32_z(0,reinterpret_cast<const Bytef *>(bytes.data()),bytes.size()));
