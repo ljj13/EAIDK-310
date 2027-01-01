@@ -67,4 +67,5 @@ ctest --test-dir "$out" --output-on-failure --timeout 40
 if [[ $target == arm64 ]]; then
     python3 -B tools/toolchain/check-abi.py "$EAIDK_SYSROOT" "$out/eaidk"
     python3 -B tools/toolchain/check-abi.py "$EAIDK_SYSROOT" "$out/eaidk-trial-feed"
+    python3 -B tools/toolchain/check-abi.py "$EAIDK_SYSROOT" "$out/eaidk-versions"
 fi

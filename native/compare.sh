@@ -38,7 +38,7 @@ measure() {
         -DCMAKE_EXE_LINKER_FLAGS="${EAIDK_LDFLAGS[*]} $link -Wl,-Map,link.map" >"$name/config.log"
     cmake --build obj --target eaidk -j "${JOBS:-6}" >"$name/build.log" 2>&1 || { tail -20 "$name/build.log"; return 1; }
     cp obj/link.map "$name/"
-    for bin in eaidk eaidk-trial-feed; do
+    for bin in eaidk eaidk-trial-feed eaidk-versions; do
         cp obj/"$bin"{,.debug,.unstripped} "$name/"
         stat -c '%n %s' "$name/$bin"{,.debug,.unstripped}
         python3 -B "$src/tools/toolchain/check-abi.py" "$EAIDK_SYSROOT" "$name/$bin"

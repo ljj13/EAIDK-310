@@ -281,7 +281,7 @@ target_link_libraries(eaidk-trial-feed PRIVATE raw)
 if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
   # Finish the feeder before generating feed_payload.hpp. Stripping it at
   # package time would invalidate the installer's byte-for-byte contract.
-  foreach(program eaidk-trial-feed eaidk)
+  foreach(program eaidk-trial-feed eaidk eaidk-versions)
     add_custom_command(TARGET ${program} POST_BUILD
       BYPRODUCTS "${CMAKE_BINARY_DIR}/${program}.debug"
       COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug $<TARGET_FILE:${program}> ${program}.debug
@@ -290,7 +290,7 @@ if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
       VERBATIM)
   endforeach()
   add_test(NAME split-symbols COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/symbols.py"
-           "${CMAKE_OBJCOPY}" "${CMAKE_READELF}" "${EAIDK_PROFILE}" $<TARGET_FILE:eaidk> $<TARGET_FILE:eaidk-trial-feed>)
+           "${CMAKE_OBJCOPY}" "${CMAKE_READELF}" "${EAIDK_PROFILE}" $<TARGET_FILE:eaidk> $<TARGET_FILE:eaidk-trial-feed> $<TARGET_FILE:eaidk-versions>)
 endif()
 add_executable(feed-test tests/feed.c $<TARGET_OBJECTS:feed-core>)
 target_link_libraries(feed-test PRIVATE raw)
@@ -347,7 +347,7 @@ if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" AND EAIDK_
   get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
   foreach(t IN LISTS targets)
     get_target_property(kind ${t} TYPE)
-    if(kind MATCHES "^(STATIC|OBJECT)_LIBRARY$" OR t MATCHES "^(eaidk|eaidk-trial-feed)$")
+    if(kind MATCHES "^(STATIC|OBJECT)_LIBRARY$" OR t MATCHES "^(eaidk|eaidk-trial-feed|eaidk-versions)$")
       target_compile_options(${t} PRIVATE -flto=4 -ffat-lto-objects)
     elseif(kind STREQUAL "EXECUTABLE")
       target_link_options(${t} PRIVATE -fno-lto)
@@ -355,4 +355,5 @@ if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" AND EAIDK_
   endforeach()
   target_link_options(eaidk PRIVATE -flto=4)
   target_link_options(eaidk-trial-feed PRIVATE -flto=4)
+  target_link_options(eaidk-versions PRIVATE -flto=4)
 endif()

@@ -70,7 +70,7 @@ jobs:
           import json, os, pathlib, re
           P = pathlib.Path
           files = {'eaidk-native-candidate-arm64.tar.zst', 'eaidk-native-candidate_arm64.deb',
-                   'build.json', 'runtime.json', 'eaidk.debug', 'eaidk-trial-feed.debug'}
+                   'build.json', 'runtime.json', 'eaidk.debug', 'eaidk-trial-feed.debug', 'eaidk-versions.debug'}
           assert {p.name for p in P('.').iterdir()} == files | {'SHA256SUMS'}
           assert all(p.is_file() and not p.is_symlink() for p in P('.').iterdir())
           lines = P('SHA256SUMS').read_text().splitlines()

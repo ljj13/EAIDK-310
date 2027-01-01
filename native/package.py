@@ -17,7 +17,8 @@ NAME = 'eaidk-native-candidate'
 PREFIX = Path('opt') / NAME
 NATIVE = Path(__file__).resolve().parent
 TOOLS = NATIVE.parent/'tools/toolchain'
-LIBS = {'libc.so.6': 'libc6 (>= 2.41)', 'libm.so.6': 'libc6 (>= 2.41)',
+LIBS = {'ld-linux-aarch64.so.1': 'libc6 (>= 2.41)',
+        'libc.so.6': 'libc6 (>= 2.41)', 'libm.so.6': 'libc6 (>= 2.41)',
         'libstdc++.so.6': 'libstdc++6 (>= 14)', 'libgcc_s.so.1': 'libgcc-s1 (>= 14)',
         'libssl.so.3': 'libssl3t64', 'libcrypto.so.3': 'libssl3t64',
         'libz.so.1': 'zlib1g', 'libzstd.so.1': 'libzstd1'}
@@ -85,7 +86,9 @@ def package(build, revision, dest, epoch):
             deps[elf.name] = sorted(re.findall(r'\(NEEDED\).*?\[(.*?)\]', run('readelf', '-Wd', elf)))
             ids[elf.name], = re.findall(r'Build ID: (\w+)', run('readelf', '-n', elf))
             shutil.copyfile(build/(elf.name+'.debug'), out/(elf.name+'.debug'))
-        require(deps['eaidk-trial-feed'] == ['libc.so.6', 'libz.so.1'], deps)
+        require(deps['eaidk-trial-feed'] == ['ld-linux-aarch64.so.1', 'libc.so.6', 'libz.so.1'], deps)
+        require(deps['eaidk-versions'] == ['ld-linux-aarch64.so.1', 'libc.so.6', 'libcrypto.so.3',
+                                           'libgcc_s.so.1', 'libm.so.6', 'libstdc++.so.6'], deps)
         packages = sorted({LIBS[lib] for libs in deps.values() for lib in libs})
         write(out/'runtime.json', dict(target='Debian 13 arm64', loader='/lib/ld-linux-aarch64.so.1',
               needed=deps, depends=packages, feature_commands=COMMANDS, python=False, shell=False,
@@ -125,7 +128,8 @@ def package(build, revision, dest, epoch):
             for name in manifest['files']:
                 shutil.copyfile(out/(Path(name).name+'.debug'), (check/name).with_suffix('.debug'))
             run(sys.executable, '-B', NATIVE/'tests/symbols.py', os.environ['OBJCOPY'], os.environ['READELF'],
-                'Full', check/'usr/local/bin/eaidk', check/'usr/local/sbin/eaidk-trial-feed')
+                'Full', check/'usr/local/bin/eaidk', check/'usr/local/sbin/eaidk-trial-feed',
+                check/'usr/local/sbin/eaidk-versions')
         sums = ''.join(f'{digest(p)}  {p.name}\n' for p in sorted(out.iterdir()))
         (out/'SHA256SUMS').write_text(sums)
         print(run('sha256sum', '--strict', '-c', 'SHA256SUMS', cwd=out))

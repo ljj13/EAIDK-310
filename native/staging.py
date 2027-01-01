@@ -25,6 +25,7 @@ def layout(build):
     require(applets in (expected, expected+['ota', 'wg']), build)
     require(names == [f'APPLET({name})' for name in applets], build)
     files = {'usr/local/bin/eaidk': build/'eaidk', 'usr/local/sbin/eaidk-trial-feed': build/'eaidk-trial-feed'}
+    files['usr/local/sbin/eaidk-versions'] = build/'eaidk-versions'
     links = {f'usr/local/sbin/eaidk-{name}': '../bin/eaidk' for name in applets}
     return files, links
 

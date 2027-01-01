@@ -22,7 +22,8 @@ from pathlib import Path
 import subprocess, sys, struct, zlib
 root = Path(sys.argv[1])
 files = [f for f in root.rglob('*') if not f.is_dir()]
-assert len(files) == 16
+assert len(files) == 17
+assert (root/'opt/eaidk-native-candidate/usr/local/sbin/eaidk-versions').is_file()
 for f in files:
     if f.is_symlink():
         assert f.resolve(strict=True) == root/'opt/eaidk-native-candidate/usr/local/bin/eaidk'
@@ -50,7 +51,32 @@ cli "$base/sbin/eaidk-ota" --state-dir /state --json history | grep -F fixture
 inspect() { app bootstate inspect --backend raw --raw-image /disk --strict --json; }
 inspect | python3 -I -c 'import json,sys; assert json.load(sys.stdin)["selected"]==1'
 cli "$base/sbin/eaidk-trial-feed"
+mkdir -p "$root/target/store"
+versions() { cli "$base/sbin/eaidk-versions" /target/store "$@"; }
+versions list
+if [[ $# == 3 ]]; then
+    old=3478ab8e60e47608879e2069c0a4490dab156211f4b1b67052b9d9901cc643bf
+    cp -- "$3" "$root/baseline"
+    new=$(sha256sum "$root$base/bin/eaidk" | cut -d' ' -f1)
+    versions install /baseline "$old"
+    versions activate "$old"
+    versions install "$base/bin/eaidk" "$new"
+    versions activate "$new"
+    versions check
+    cp -a "$root/lib" "$root/target/"
+    target() { timeout 15 env -i QEMU_CPU=cortex-a53 /usr/sbin/chroot "$root/target" /store/eaidk version --json; }
+    target
+    mv "$root/target/lib" "$root/quarantine"
+    if target 2>"$root/load-error"; then exit 1; fi
+    grep -F ld-linux-aarch64.so.1 "$root/load-error"
+    versions rollback "$old"
+    versions check
+    echo "$old  $root/target/store/eaidk" | sha256sum --strict -c -
+    cli /target/store/eaidk version --json | grep -F 5e90c8341b4ecce99edc1bfa7900170641368420
+    cp -a "$root/lib" "$root/target/"
+    target | grep -F 5e90c8341b4ecce99edc1bfa7900170641368420
+fi
 mv "$root/lib/aarch64-linux-gnu/libssl.so.3" "$root/missing"
 if app list 2>"$root/error"; then exit 1; fi
 grep -F libssl.so.3 "$root/error"
-echo 'PASS: isolated Full, 11 ARM64 ELF files, 5 aliases, missing-library control'
+echo 'PASS: isolated Full, 12 ARM64 ELF files, 5 aliases, missing-library control'

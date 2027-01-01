@@ -46,8 +46,8 @@ def check(objcopy, readelf, binary):
 
 
 if __name__ == '__main__':
-    objcopy, readelf, profile, main, feed = sys.argv[1:]
-    for path in [main, feed]:
+    objcopy, readelf, profile, main, feed, versions = sys.argv[1:]
+    for path in [main, feed, versions]:
         check(objcopy, readelf, Path(path))
     if Path(main).read_bytes().count(Path(feed).read_bytes()) != int(profile != 'Rescue'):
         raise ValueError('unexpected embedded feeder count')
