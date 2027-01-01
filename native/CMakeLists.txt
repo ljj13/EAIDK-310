@@ -139,7 +139,7 @@ if(NOT EAIDK_PROFILE STREQUAL "Rescue")
   target_sources(ota-data PRIVATE lib/ota/cleanup.cpp)
   add_executable(ota-cleanup-test tests/ota_cleanup.cpp)
   target_link_libraries(ota-cleanup-test PRIVATE ota-data)
-  target_link_options(ota-cleanup-test PRIVATE -Wl,--wrap=fsync,--wrap=unlinkat)
+  target_link_options(ota-cleanup-test PRIVATE -Wl,--wrap=fsync,--wrap=unlinkat,--wrap=dup)
   add_test(NAME ota-cleanup COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ota_cleanup.py"
            ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:ota-cleanup-test>)
   add_executable(ota-feeder-test tests/ota_feeder.cpp)

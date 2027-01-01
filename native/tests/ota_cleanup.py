@@ -10,7 +10,7 @@ def run(*args, code=0):
     return p.stdout
 
 
-for fault, steps in [('unlink', 4), ('crash', 4), ('sync', 3), ('change', 7)]:
+for fault, steps in [('unlink', 4), ('crash', 4), ('sync', 3), ('change', 7), ('interrupt', 2)]:
     for step in range(1, steps+1):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -51,7 +51,9 @@ for fault, steps in [('unlink', 4), ('crash', 4), ('sync', 3), ('change', 7)]:
                     assert (tree / 'foreign').exists()
             else:
                 run(manifest, fault, step, code=73 if fault == 'crash' else 1)
+                if fault == 'interrupt':
+                    assert run() == manifest.read_bytes()
                 run(manifest, 'retry', 0)
                 assert not tree.exists()
             assert sentinel.read_bytes() == b'preserve'
-print('11 interrupted deletions recovered; 7 changes rejected')
+print('11 interrupted deletions recovered; 7 changes rejected; 2 signal paths closed')

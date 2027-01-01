@@ -62,7 +62,8 @@ struct Walk {
         else check(found.emplace(rel,record).second);
         if (dir) {
             int copy=dup(fd.get());
-            check(copy>=0);
+            // check() can throw on a signal; first transfer ownership to DIR.
+            if (copy<0) throw std::runtime_error("cleanup directory dup failed");
             std::unique_ptr<DIR,Directory> stream(fdopendir(copy));
             if (!stream) close(copy);
             check(bool(stream));
