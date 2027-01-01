@@ -73,7 +73,7 @@ int interactive(const Path &p) {
         _exit(127);
     }
     auto end=Clock::now()+std::chrono::minutes(30);
-    bool cancelled=false;
+    bool cancelled=false,forced=false;
     for (;;) {
         int status=0;
         auto rc=waitpid(pid,&status,WNOHANG);
@@ -86,8 +86,10 @@ int interactive(const Path &p) {
                 cancelled=true;
                 end=Clock::now()+std::chrono::seconds(5);
             } else if (Clock::now()>=end) {
-                kill(pid,SIGKILL);
-                return 8;
+                // Reap after escalation, but bound the wait for stuck device I/O.
+                if (forced || (kill(pid,SIGKILL) && errno!=ESRCH)) return 8;
+                forced=true;
+                end=Clock::now()+std::chrono::seconds(5);
             }
         }
         poll(nullptr,0,50);
