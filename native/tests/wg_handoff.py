@@ -51,7 +51,7 @@ def test(root, binary, target):
     (root / 'proc/self').mkdir(parents=True)
     (root / 'proc/self/exe').symlink_to('/eaidk')
     put('/run/eaidk-wg/guard.state', '2 10 4 22 3 tunnel\n')
-    put('/proc/123/cmdline', 'mock\0--tls-verify-certificate\0test.internal\0')
+    put('/proc/123/cmdline', '/usr/local/bin/wstunnel\0client\0--tls-verify-certificate\0--tls-sni-override\0test.internal\0')
     procenv = 'SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem\0SSL_CERT_DIR=/etc/eaidk-wg/empty-trust\0'
     put('/proc/123/environ', procenv)
     put('/dev/null', '')
@@ -96,6 +96,16 @@ def test(root, binary, target):
         assert health() == data and not (root / 'foreign').exists()
         alias.unlink()
         alias.symlink_to('/eaidk')
+        if role == 'board' and not target:
+            # Each subprocess is within its own deadline, but together exceed 15 seconds.
+            copy('/usr/bin/sleep', '/usr/bin/sleep')
+            for name, delay in [('systemctl', '4.7'), ('ping', '5.8'), ('ss', '4.7')]:
+                guard = 'test "$1" = show || exit 1\n' if name == 'systemctl' else ''
+                put('/usr/bin/' + name, '#!/bin/sh\n' + guard + '/usr/bin/sleep ' + delay + '\n' + stubs[name] + '\n', 0o755)
+            slow = health()
+            assert slow == data, slow
+            for name in ('systemctl', 'ping', 'ss'):
+                put('/usr/bin/' + name, '#!/bin/sh\n' + stubs[name] + '\n', 0o755)
     (root / 'etc/eaidk-wg/role').unlink()
     assert health() == {'exit_code': 1}
     # QEMU user-mode emulates /proc/self/exe even without this fixture link.

@@ -14,18 +14,35 @@ std::string ipv4(std::string s) {
         throw std::invalid_argument("invalid WG IPv4 address");
     return s;
 }
-bool token(const std::string &bytes,const std::string &wanted) {
-    std::istringstream input(bytes);
-    for (std::string word;std::getline(input,word,'\0');)
-        if (word==wanted) return true;
-    return false;
-}
 bool strict(const Monitor &m,const std::string &pid) try {
     const auto base="/proc/"+pid+"/";
     auto cmd=m.read(base+"cmdline"), env=m.read(base+"environ");
-    return token(cmd,"--tls-verify-certificate") && token(cmd,m.cert.name) &&
-           token(env,"SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem") &&
-           token(env,"SSL_CERT_DIR=/etc/eaidk-wg/empty-trust");
+    if (!cmd.ends_with('\0') || !env.ends_with('\0')) return false;
+    std::istringstream args(cmd),vars(env);
+    std::string word;
+    if (!std::getline(args,word,'\0') || word!="/usr/local/bin/wstunnel" ||
+        !std::getline(args,word,'\0') || word!="client") return false;
+    unsigned verify=0,sni=0,file=0,dir=0;
+    while (std::getline(args,word,'\0')) {
+        if (word=="--" || word.starts_with("--tls-verify-certificate=") ||
+            word.starts_with("--tls-sni-override=")) return false;
+        if (word=="--tls-verify-certificate") ++verify;
+        if (word=="--tls-sni-override") {
+            if (!std::getline(args,word,'\0') || word!=m.cert.name) return false;
+            ++sni;
+        }
+    }
+    while (std::getline(vars,word,'\0')) {
+        if (word.starts_with("SSL_CERT_FILE=")) {
+            if (word!="SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem") return false;
+            ++file;
+        }
+        if (word.starts_with("SSL_CERT_DIR=")) {
+            if (word!="SSL_CERT_DIR=/etc/eaidk-wg/empty-trust") return false;
+            ++dir;
+        }
+    }
+    return verify==1 && sni==1 && file==1 && dir==1;
 } catch (const std::exception &) { return false; }
 void sockets(std::ostream &out,const std::string &pid,const std::string &data) {
     unsigned count=0;

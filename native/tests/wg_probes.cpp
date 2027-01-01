@@ -10,6 +10,10 @@ int main(int argc,char **argv) {
     Settings settings{{"WG_ADDRESS","10.66.0.2/24"}};
     Certificate cert{"test.internal","","/nonexistent-ca","",true};
     bool healthy=true;
+    const auto prefix="/usr/local/bin/wstunnel\0client\0--tls-verify-certificate\0"s;
+    const auto sni="--tls-sni-override\0test.internal\0"s;
+    auto command=prefix+sni;
+    std::string extra;
     Command seen;
     std::chrono::seconds duration{};
     Monitor monitor{settings,cert,[&](const Command &cmd,auto timeout){
@@ -30,8 +34,8 @@ int main(int argc,char **argv) {
         return r;
     },[&](const Path &path)->std::string {
         if (path.filename()=="guard.state") return "2 10 4 22 3 tunnel\n";
-        if (path.filename()=="cmdline") return "fake\0--tls-verify-certificate\0test.internal\0"s;
-        return "SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem\0SSL_CERT_DIR=/etc/eaidk-wg/empty-trust"s+(healthy?"":"-bad");
+        if (path.filename()=="cmdline") return command;
+        return extra+"SSL_CERT_FILE=/etc/eaidk-wg/wss-ca.pem\0SSL_CERT_DIR=/etc/eaidk-wg/empty-trust"s+(healthy?"":"-bad")+'\0';
     }};
     std::string_view down[]={"down"},bad[]={"--daemon"};
     if (argc==3) {
@@ -45,6 +49,20 @@ int main(int argc,char **argv) {
     check(monitor.diagnose(text)==1);
     check(text.str()=="strict_process=true\nfailed_probes=2\nrestart_requests=4\nrecovery_unix=22\nrecoveries=3\nlast_failure=tunnel\n"
         "tunnel_avg_ms=2.321\ntcp_1=bbr rtt:12/2 cwnd:10 mss:1220 retrans:0/1 bytes_retrans:12 snd_wnd:20 \nwss_established=1\ntls_live=failed-or-unreachable\n");
+    for (const auto &invalid:{prefix+"test.internal\0"s,prefix+"--tls-sni-override\0other\0test.internal\0"s,
+             prefix+sni+sni,prefix+sni+"--tls-sni-override=other\0"s,prefix+sni+"--tls-verify-certificate=false\0"s,
+             prefix+"--\0"s+sni,"other\0"s+prefix+sni}) {
+        command=invalid;
+        text.str("");
+        check(monitor.diagnose(text)==1 && text.str().starts_with("strict_process=false\n"));
+    }
+    command=prefix+sni;
+    for (const auto &duplicate:{"SSL_CERT_FILE=/tmp/other\0"s,"SSL_CERT_DIR=/tmp/other\0"s}) {
+        extra=duplicate;
+        text.str("");
+        check(monitor.diagnose(text)==1 && text.str().starts_with("strict_process=false\n"));
+    }
+    extra.clear();
     check(monitor.benchmark({},text,text)==0 && duration==25s);
     check(seen==Command{"/usr/bin/iperf3","-4","-c","10.66.0.1","-B","10.66.0.2","--bind-dev","wg-eaidk","-p","35215","-t","15","-l","4K","-b","2M","-w","32K"});
     healthy=false;

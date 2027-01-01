@@ -82,7 +82,8 @@ Json unit(const Source &s,const string &name) {
 }
 Json diagnostics(const Source &s) {
     if (!s.root) return {{"permission_required",true}};
-    auto r=s.cmd({"/usr/local/sbin/eaidk-wg","diagnose"},15);
+    // MainPID, ping, sockets and live TLS run serially (5+6+5+6 seconds).
+    auto r=s.cmd({"/usr/local/sbin/eaidk-wg","diagnose"},25);
     Json result={{"exit_code",r.code}};
     static const Words allowed={"strict_process","failed_probes","restart_requests","recovery_unix","recoveries",
         "last_failure","tunnel_avg_ms","wss_established","tls_live","tls_disk","leaf_expiry","ca_expiry","expiry_warning_30d"};
