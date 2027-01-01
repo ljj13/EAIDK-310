@@ -42,6 +42,10 @@ The tar.zst and arm64 deb carry the same `usr/local` layout under
 five `sbin/eaidk-*` symlinks. `sbin/eaidk-trial-feed` and
 `sbin/eaidk-versions` are independent executables.
 The package does not activate units, replace commands or migrate state.
+Both formats also install `/usr/share/doc/eaidk-native-candidate/copyright`
+with the repository license and the locked JSON header package's notices.
+This is not a corresponding-source archive. Distribute the matching source
+and build inputs with any binary release; CI artifacts are test candidates.
 `build.json` records revision, flags, hashes and links; `runtime.json` lists
 shared libraries and feature-specific tools. Debug files are separate.
 Checksums detect corruption; verify provenance independently before use.

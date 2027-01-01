@@ -22,6 +22,12 @@ from pathlib import Path
 import subprocess, sys, struct, zlib
 root = Path(sys.argv[1])
 files = [f for f in root.rglob('*') if not f.is_dir()]
+notice = root/'usr/share/doc/eaidk-native-candidate/copyright'
+assert notice.is_file() and not notice.is_symlink() and notice.stat().st_mode & 0o7777 == 0o644
+for text in ('GNU GENERAL PUBLIC LICENSE', 'Version 2, June 1991', 'Niels Lohmann',
+             'Florian Loitsch', 'Bjoern Hoehrmann', 'Permission is hereby granted'):
+    assert text in notice.read_text(), text
+files.remove(notice)
 assert len(files) == 17
 assert (root/'opt/eaidk-native-candidate/usr/local/sbin/eaidk-versions').is_file()
 for f in files:

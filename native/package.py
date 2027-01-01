@@ -15,6 +15,7 @@ from staging import digest, require, stage
 
 NAME = 'eaidk-native-candidate'
 PREFIX = Path('opt') / NAME
+NOTICE = Path('usr/share/doc') / NAME / 'copyright'
 NATIVE = Path(__file__).resolve().parent
 TOOLS = NATIVE.parent/'tools/toolchain'
 LIBS = {'ld-linux-aarch64.so.1': 'libc6 (>= 2.41)',
@@ -75,6 +76,14 @@ def package(build, revision, dest, epoch):
         payload = tree/PREFIX
         payload.mkdir(parents=True, mode=0o700)
         manifest = stage('install', build, payload)
+        third_party = build/'headers/usr/share/doc/nlohmann-json3-dev/copyright'
+        require(digest(third_party) == '7c38f08817ef2ecc12cbe7a8a955a52de0e746ba48dbbd82fe1f9aeb4eb83df1', third_party)
+        notice = (f'EAIDK-310 native utilities, source revision {revision}\n'
+                  'https://github.com/ljj13/EAIDK-310\n\nRepository license:\n\n').encode()
+        notice += (NATIVE.parent/'LICENSE').read_bytes()
+        notice += b'\n\nHeader dependency: nlohmann-json3-dev (Debian notices)\n\n' + third_party.read_bytes()
+        (tree/NOTICE).parent.mkdir(parents=True)
+        (tree/NOTICE).write_bytes(notice)
         info = version(payload/'usr/local/bin/eaidk', root)
         require(info['profile'] == 'Full' and info['revision'] == revision and info['compiler'] == '16.2.0'
                 and info['applets'] == ['health', 'bootstate', 'rescue', 'ota', 'wg'], info)
@@ -96,12 +105,13 @@ def package(build, revision, dest, epoch):
                              'Linux procfs/sysfs, board devices, root and local authorization as applicable',
                              'Fixed production paths require separate activation; package does not activate']))
         write(out/'build.json', dict(**info, build_ids=ids, sysroot_sha256=lock, epoch=epoch,
-              prefix='/'+str(PREFIX), layout=manifest, cpu='cortex-a53', activation=False, release_flags=flags,
+              prefix='/'+str(PREFIX), layout=manifest, notices={str(NOTICE): digest(tree/NOTICE)},
+              cpu='cortex-a53', activation=False, release_flags=flags,
               binutils=run(os.environ['LD'], '--version').splitlines()[0]))
         payload.chmod(0o755)
         tar = out/(NAME+'-arm64.tar.zst')
         run('tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '--mtime=@'+str(epoch),
-            '--zstd', '-cf', tar, '-C', tree, 'opt')
+            '--zstd', '-cf', tar, '-C', tree, 'opt', 'usr')
         control = tree/'DEBIAN/control'
         control.parent.mkdir()
         control.write_text(f'Package: {NAME}\nVersion: {info["version"]}~git{epoch}.{revision[:12]}\n'
@@ -120,7 +130,15 @@ def package(build, revision, dest, epoch):
             else:
                 run('dpkg-deb', '-x', deb, unpacked)
             check = unpacked/PREFIX
-            require(list(unpacked.iterdir()) == [unpacked/'opt'] and list((unpacked/'opt').iterdir()) == [check], kind)
+            require(set(unpacked.iterdir()) == {unpacked/'opt', unpacked/'usr'} and
+                    list((unpacked/'opt').iterdir()) == [check] and not (unpacked/'opt').is_symlink(), kind)
+            doc = unpacked/NOTICE
+            directory = unpacked/'usr'
+            for part in NOTICE.parts[1:]:
+                require(not directory.is_symlink() and list(directory.iterdir()) == [directory/part], directory)
+                directory /= part
+            require(not doc.is_symlink() and doc.is_file() and doc.stat().st_nlink == 1 and
+                    doc.stat().st_mode & 0o7777 == 0o644 and doc.read_bytes() == notice, doc)
             require(check.stat().st_mode & 0o7777 == 0o755, check)
             check.chmod(0o700)
             require(stage('verify', build, check) == manifest, kind)

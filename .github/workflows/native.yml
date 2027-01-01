@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - native/**
+      - LICENSE
       - tools/toolchain/**
       - tools/eaidk-health
       - tools/wireguard/**

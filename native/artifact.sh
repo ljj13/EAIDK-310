@@ -12,7 +12,7 @@ case ${1:-} in
     package)
         revision=$(git rev-parse HEAD)
         epoch=$(git log -1 --format=%ct HEAD)
-        [[ -z $(git status --porcelain -- native tools/toolchain) ]] || {
+        [[ -z $(git status --porcelain -- native tools/toolchain LICENSE) ]] || {
             echo 'Packaging requires clean native and toolchain sources' >&2; exit 1; }
         source tools/toolchain/env.sh
         python3 -B native/package.py "$build" "$revision" \
