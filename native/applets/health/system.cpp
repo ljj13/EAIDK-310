@@ -144,8 +144,8 @@ Json Source::thermal() const {
 }
 Json Source::failed() const {
     Words units;
-    auto r=cmd({"systemctl","failed","--no-legend","--plain"});
-    if (r.code!=0 && r.code!=1) r=cmd({"systemctl","list-units","--failed","--no-legend","--plain"});
+    auto r=cmd({"systemctl","list-units","--failed","--no-legend","--plain"});
+    if (!r.ok()) return {{"count",nullptr},{"units",units}};
     for (auto &line : lines(r.out)) {
         auto fields=split(line);
         if (!fields.empty()) units.push_back(fields.front());
@@ -169,7 +169,8 @@ Json Source::disk() const {
 }
 Json Source::status() const {
     auto r=cmd({"systemctl","list-units","--type=service","--state=running","--no-legend","--plain"});
-    auto count=std::ranges::count_if(lines(r.out),[](auto &v){ return !trim(v).empty(); });
+    Json count=nullptr;
+    if (r.ok()) count=std::ranges::count_if(lines(r.out),[](auto &v){ return !trim(v).empty(); });
     return {{"identity",identity()},{"cpu",cpu(*this)},{"memory",memory(*this)},{"zram",zram(*this)},
             {"thermal",thermal()},{"failed_units",failed()},{"disk",disk()},{"running_services",count}};
 }
