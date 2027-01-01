@@ -424,6 +424,56 @@ with tempfile.TemporaryDirectory() as tmp:
             run('commit',code=5)
             run('rollback',code=5)
             assert raw.read_bytes()==fallback and meta.read_bytes()==pending and conf.read_bytes()==promoted
+            # Only an explicit, freshly authorized and re-probed completion
+            # can clear the exact firmware successor of the approved trial.
+            recover='recover-commit'
+            run(recover,cmd=native,code=3)
+            grant(stable)
+            run(recover,code=3)
+            grant('rockchip-kernel-'+release)
+            for key,value in [('health_epoch',1700001001),('health_boottime',-1),('health_trial','invalid')]:
+                meta.write_text(json.dumps(json.loads(pending) | {key:value}))
+                run(recover,code=5)
+                assert raw.read_bytes()==fallback
+            meta.write_bytes(pending)
+            for key,code in [('ping',7),('dmesg',6)]:
+                (boot/key).touch()
+                run(recover,code=code)
+                (boot/key).unlink()
+            for wrong in (trial,partial,final):
+                raw.write_bytes(wrong)
+                run(recover,code=5)
+                assert raw.read_bytes()==wrong
+            raw.write_bytes(fallback)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait debug')
+            run(recover,code=3)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait\n')
+            assert meta.read_bytes()==pending and raw.read_bytes()==fallback
+            (boot/'before-write').touch()
+            run(recover,code=71)
+            (boot/'before-write').unlink()
+            assert meta.read_bytes()==pending and raw.read_bytes()==fallback
+            first=bytearray(fallback)
+            first[off:off+512]=encode(82,0,0)
+            complete=bytearray(first)
+            complete[a:a+512]=encode(83,0,0)
+            run(recover,code=72)
+            assert raw.read_bytes()==complete and meta.read_bytes()==pending
+            raw.write_bytes(first)
+            run(recover,code=72)
+            assert raw.read_bytes()==complete and meta.read_bytes()==pending
+            run(recover)
+            done=json.loads(meta.read_text())
+            assert done['state']=='COMMITTED' and done['recovery_route']=='promoted-altboot'
+            events=[json.loads(p.read_text()) for p in (state/'history').glob('*.json')]
+            recovered,=[e for e in events if e.get('operation')=='recover-commit']
+            assert recovered['checkpoint']==2 and recovered['route']=='promoted-altboot'
+            assert recovered['trial_boot_id']=='next' and recovered['commit_boot_id']=='normal'
+            assert done['recovery_health']['remote_pass'] and done['recovery_health']['critical_pass']
+            assert conf.read_bytes()==promoted and conf.stat().st_ino==stamp and raw.read_bytes()==complete
+            run(recover,code=5)
+            meta.write_bytes(pending)
+            raw.write_bytes(fallback)
             # If rename never happened, the original default actually booted.
             conf.write_text(menu)
             (boot/'kernel').write_text(old)

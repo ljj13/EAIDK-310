@@ -339,12 +339,14 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
     return std::cout.flush()?0:1;
 } catch (const Conflict &e) { log_error(e.what()); return 5; }
 
-int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &modules) try {
+int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,bool recover) try {
     try { if (!arm_platform(opts,dir,boot,modules)) return 3; }
     catch (const std::exception &) { return 3; }
     Store store(dir);
     auto state=store.read();
     bool retry=state.at("state")=="COMMITTING";
+    if (recover && (!retry || state.contains("known_good") || state.contains("rollback_intent") ||
+                    state.at("previous_state")!="HEALTHY")) return 5;
     if (!retry && state.at("state")!="HEALTHY") return 5;
     auto verdict=state;
     verdict["state"]="HEALTHY";
@@ -360,12 +362,26 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
     auto read=[&]{auto fd=trial_disk(boot,modules,append); return inspect_pair(fd.get());};
     const auto live=read();
     const auto trial=retry?restore(state.at("commit_intent").at("trial")):live;
-    const auto &chain=verdict.at("arm_successors").at("trial_clear");
-    auto step=position(trial,live,chain);
-    // Normal boot may only finish metadata or clear a single stale copy
-    // behind an already committed authority. Never publish a menu here.
     const auto epoch=current_epoch();
     const bool normal=retry && state.at("health_boot_id")!=epoch.boot;
+    // Ordinary commit never clears an armed authority on a normal boot.
+    // Explicit recovery must match the entire altboot chain instead, and
+    // can only complete a promotion already published by a healthy trial.
+    if (recover && (!normal || actual==before)) return 5;
+    if (recover) {
+        for (auto key:{"health_epoch","health_boottime"}) {
+            const auto &value=state.at(key);
+            if (!value.is_number_unsigned() || value.get<uint64_t>()>INT64_MAX) return 5;
+        }
+        if (state.at("health_epoch").get<int64_t>()>epoch.wall ||
+            !fresh_health(verdict,{state.at("health_boot_id").get<string>(),
+                                   state.at("health_epoch").get<int64_t>(),state.at("health_boottime").get<int64_t>()})) return 5;
+    }
+    const auto start=recover?next_fallback(trial):trial;
+    const auto &next=verdict.at("arm_successors");
+    if (recover && next.at("fallback")!=fingerprint(start)) return 5;
+    const auto &chain=next.at(recover?"fallback_clear":"trial_clear");
+    auto step=position(start,live,chain);
     const auto id=state.at("release").get<string>();
     auto ready=[&]{
         auto cmd=running_cmdline();
@@ -376,7 +392,10 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
     };
     if (normal) {
         const auto &authority=live.pair.records[live.pair.selected];
-        if (!step || authority.upgrade || authority.count || epoch.boot.empty() || epoch.boot==state.at("arm_boot_id").get<string>() ||
+        if (recover && !step) {
+            if (authority.upgrade!=1 || authority.count!=2) return 5;
+        } else if (!step || authority.upgrade || authority.count) return 5;
+        if (epoch.boot.empty() || epoch.boot==state.at("arm_boot_id").get<string>() ||
             state.at("health_trial")!=fingerprint(trial) ||
             boot_route(verdict,trial,state.at("health_boot_id").get<string>(),id,
                        state.at("candidate_identity").at("parsed").at("append").get<string>(),uuid)!=Route::trial) return 5;
@@ -384,6 +403,7 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
         auto report=live_checks().probe(boot,id,1,0);
         if (int rc=health_result(report)) return rc;
         if (!ready()) return 3;
+        if (recover) state["recovery_route"]="promoted-altboot";
         state["recovery_boot_id"]=epoch.boot;
         state["recovery_health"]=report;
     } else if (retry && !fresh_health(verdict,epoch)) {
@@ -425,7 +445,7 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
     auto files=commit_files(dir,boot,modules,state,uuid,before);
     auto &menu=files.menu;
     auto intent=promotion_intent(before,files,trial);
-    if ((step && actual!=menu.after) || (retry && state.at("commit_intent")!=intent)) return 5;
+    if (((step || recover) && actual!=menu.after) || (retry && state.at("commit_intent")!=intent)) return 5;
     if (!normal) {
         auto fd=trial_disk(boot,modules,append);
         if (position(trial,inspect_pair(fd.get()),chain)!=step || !gate(actual,step<2)) return 3;
@@ -443,12 +463,12 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
         if (!gate(menu.after,true)) return 3;
         raw_request request{"/dev/mmcblk2",RAW_CLEAR,true,true,nullptr,0};
         raw_snapshot result{};
-        if (raw_execute_if(&request,&live,&result) || position(trial,result,chain)!=2) return 1;
+        if (raw_execute_if(&request,&live,&result) || position(start,result,chain)!=2) return 1;
     }
     auto fd=trial_disk(boot,modules,append);
     if (flock(fd.get(),LOCK_SH|LOCK_NB) || fsync(fd.get())) return 1;
     auto final=inspect_pair(fd.get());
-    if (position(trial,final,chain)!=2 || !gate(menu.after,false)) return 1;
+    if (position(start,final,chain)!=2 || !gate(menu.after,false)) return 1;
     for (const auto &r:final.pair.records) if (r.upgrade || r.count) return 1;
     files.trial.verify();
     state.erase("commit_intent");
@@ -457,8 +477,11 @@ int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &mod
     state["previous_release"]=old.selected.substr(string("rockchip-kernel-").size());
     state["promoted_default"]=menu.label;
     state["bootstate"]=raw_description(final);
-    store.publish(state,{{"release",state.at("release")},{"promoted_default",menu.label},
-                         {"commit_boot_id",state.at("commit_boot_id")},{"bootstate",state.at("bootstate")}});
+    json event={{"release",state.at("release")},{"promoted_default",menu.label},
+                {"commit_boot_id",state.at("commit_boot_id")},{"bootstate",state.at("bootstate")}};
+    if (recover) event.update(json{{"operation","recover-commit"},{"route",state.at("recovery_route")},
+        {"trial_boot_id",state.at("health_boot_id")},{"fallback",fingerprint(start)},{"checkpoint",step}});
+    store.publish(state,event);
     std::cout<<"candidate committed via RawBootstateBackend; extlinux default -> "<<menu.label
              <<"; bootstate cleared (bootcount=0, upgrade_available=0)\n";
     return std::cout.flush()?0:1;

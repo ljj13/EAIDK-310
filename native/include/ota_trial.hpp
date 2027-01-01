@@ -18,7 +18,7 @@ bool unwritten_arm(const json &state,const raw_snapshot &before);
 Fd trial_disk(const Path &boot,const Path &modules,const std::string &append);
 std::string running_cmdline();
 bool active_platform(const Path &boot);
-int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &modules);
+int commit(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,bool recover=false);
 struct KnownBundle;
 int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &modules,const KnownBundle *known=nullptr);
 Route boot_route(const json &state,const raw_snapshot &disk,const std::string &boot_id,

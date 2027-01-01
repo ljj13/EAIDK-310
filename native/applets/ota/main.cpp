@@ -132,6 +132,7 @@ int ota(Args args) {
             std::puts("Staging cleanup: prune-staging [--keep N] [--yes] (default preview)");
             std::puts("Retirement: prune-kernels [RELEASE [--yes]] (default: preview)");
             std::puts("Trial: arm | try | commit | rollback (bound local authorization; does not reboot)");
+            std::puts("Interrupted promotion: recover-commit (promoted DEFAULT after altboot only; reauthorize on this boot; rechecks health; never edits menu)");
             std::puts("Same release: --backend raw known-good preview|prepare|cancel-unarmed|arm|health|commit|rollback --bundle-sha256 HASH");
             std::puts("Requires state-dir/known-good-HASH.tar.zst; prepare before arm; no promotion or reboot.");
             std::puts("Health: health [--expected-release ID] [--network-retries N] [--network-retry-wait SECONDS]");
@@ -235,14 +236,15 @@ int ota(Args args) {
     }
     if (args.size()!=1) throw UsageError("invalid OTA arguments");
     if (cmd=="install-trial-feed") return install_feeder();
-    if (cmd=="arm" || cmd=="try" || cmd=="commit" || cmd=="rollback") {
+    if (cmd=="arm" || cmd=="try" || cmd=="commit" || cmd=="recover-commit" || cmd=="rollback") {
         if (backend=="none" || (opts.contains("--raw-device") && opts.at("--raw-device")!="/dev/mmcblk2") ||
             opts.contains("--bootstate-tool") || opts.contains("--trial-feed-bin") ||
             opts.contains("--trial-feed-unit") || opts.contains("--watchdog-dev")) return 3;
         auto boot=query_path(opts,"--boot-dir","EAIDK_OTA_BOOT","/boot");
         auto modules=query_path(opts,"--modules-dir","EAIDK_OTA_MODULES","/lib/modules");
         if (cmd=="rollback") return rollback(opts,dir,boot,modules);
-        return (cmd=="commit"?commit:arm)(opts,dir,boot,modules);
+        if (cmd=="commit" || cmd=="recover-commit") return commit(opts,dir,boot,modules,cmd=="recover-commit");
+        return arm(opts,dir,boot,modules);
     }
     if (cmd=="install-candidate" || cmd=="install-candidate-hang-test") {
         if (backend=="none" || (opts.contains("--raw-device") && opts.at("--raw-device")!="/dev/mmcblk2")) return 3;
