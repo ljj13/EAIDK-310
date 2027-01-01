@@ -49,19 +49,19 @@ json verify_bundle(const Path &file,const storage::Archive &a,std::string_view e
     pass("payload_extract","");
     pass("payload_sha256","mismatched: []");
     pass("payload_sizes","mismatched: []");
-    pass("dtb_present","no .dtb in bundle");
-    pass("dtb_board_identity","model/compatible markers missing");
+    pass("dtb_present","DTB present");
+    pass("dtb_board_identity","board identity matched");
     pass("release_consistent","saw "+seen);
-    if (!expected.empty()) pass("release_matches_request",id+" != "+id);
+    if (!expected.empty()) pass("release_matches_request",id);
     pass("modules_single_release","saw "+seen);
-    pass("no_foreign_modules","foreign kernels in bundle: "+seen);
-    pass("image_present",verified.image+" missing");
-    pass("uinitrd_present",verified.initrd+" missing");
-    pass("image_localversion",id+" string not found in Image");
+    pass("no_foreign_modules","foreign kernels in bundle: []");
+    pass("image_present",verified.image);
+    pass("uinitrd_present",verified.initrd);
+    pass("image_localversion",id);
     pass("build_gate_pass","verification-report gate=PASS");
-    pass("build_release_matches",id+" != "+id);
+    pass("build_release_matches",id);
     auto count=std::to_string(verified.module_count);
-    pass("module_count_matches_report",count+" != "+count);
+    pass("module_count_matches_report",count);
     pass("no_build_path_leak","leaks: []");
     pass("size_plausible","image="+std::to_string(std::filesystem::file_size(a.root/verified.image))+
                           " uinitrd="+std::to_string(std::filesystem::file_size(a.root/verified.initrd)));

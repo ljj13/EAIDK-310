@@ -28,6 +28,28 @@ def run(cmd, args, code=0):
 
 def compare(*args, code=0):
     old, new = (run(cmd, args, code) for cmd in (legacy, native))
+    if isinstance(old, dict) and old.get('VERIFY') == 'PASS':
+        # Legacy successful checks include failure-only descriptions. Pin both
+        # sides of this intentional change, then compare the entire report.
+        ident = old['release']
+        rows = {row['check']: row for row in old['checks']}
+        count = rows['module_count_matches_report']['detail'].split()[0]
+        assert count.isdecimal() and int(count) > 0
+        changed = {
+            'dtb_present': ('no .dtb in bundle', 'DTB present'),
+            'dtb_board_identity': ('model/compatible markers missing', 'board identity matched'),
+            'no_foreign_modules': (f"foreign kernels in bundle: ['{ident}']", 'foreign kernels in bundle: []'),
+            'image_present': (f'boot/Image-{ident} missing', f'boot/Image-{ident}'),
+            'uinitrd_present': (f'boot/uInitrd-{ident} missing', f'boot/uInitrd-{ident}'),
+            'image_localversion': (f'{ident} string not found in Image', ident),
+            'build_release_matches': (f'{ident} != {ident}', ident),
+            'module_count_matches_report': (f'{count} != {count}', count),
+        }
+        if '--release' in args:
+            changed['release_matches_request'] = (f'{ident} != {ident}', ident)
+        for key, (before, after) in changed.items():
+            assert rows[key]['ok'] is True and rows[key]['detail'] == before, rows[key]
+            rows[key]['detail'] = after
     assert old == new, (old, new)
 
 
