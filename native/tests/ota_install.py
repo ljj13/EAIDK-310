@@ -100,6 +100,39 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert raw.read_bytes() == original and meta.read_bytes() == staged
                 assert conf.read_text() == menu and sorted((state/'history').iterdir()) == history
                 item.write_bytes(saved)
+            # Reset after ARMING was persisted, before the conditional RAW write.
+            (boot/'before-write').touch()
+            run('arm', code=71)
+            pending = meta.read_bytes()
+            assert json.loads(pending)['state'] == 'ARMING' and raw.read_bytes() == original
+            (boot/'kernel').write_text(old)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait\n')
+            run('rollback', code=3)
+            run('authorize-local', '--stable', stable, '--candidate', release, '--bundle-sha256', sha)
+            run('arm', code=5)
+            assert meta.read_bytes() == pending and raw.read_bytes() == original
+            for field in ('arm_before', 'arm_after', 'arm_successors'):
+                meta.write_text(json.dumps(json.loads(pending) | {field: 'invalid'}))
+                run('rollback', code=5)
+                assert raw.read_bytes() == original
+            meta.write_bytes(pending)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait debug')
+            run('rollback', code=3)
+            (boot/'cmdline').write_text(f'root=UUID={uuid} rootwait\n')
+            (boot/'rollback-fault').write_text('space')
+            run('rollback', code=1)
+            (boot/'rollback-fault').unlink()
+            assert meta.read_bytes() == pending and raw.read_bytes() == original
+            run('rollback')
+            restored = json.loads(meta.read_text())
+            assert restored['state'] == 'STAGED' and restored['previous_state'] == 'ARMING'
+            assert not any(k.startswith('arm_') for k in restored)
+            assert restored['candidate_identity'] == json.loads(staged)['candidate_identity']
+            assert raw.read_bytes() == original and conf.read_text() == menu
+            run('rollback', code=5)
+            for name in ('kernel', 'cmdline', 'before-write'):
+                (boot/name).unlink()
+            run('authorize-local', '--stable', stable, '--candidate', release, '--bundle-sha256', sha)
         (boot/'after-write').touch()
         run('arm', code=72)
         exercise(test, root, json.loads(meta.read_text()), uuid)

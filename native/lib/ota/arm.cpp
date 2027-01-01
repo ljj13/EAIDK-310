@@ -48,6 +48,17 @@ json successors(raw_snapshot s) {
             {"trial_clear",commit},{"fallback_clear",clear_chain(s)}};
 }
 }
+bool unwritten_arm(const json &state,const raw_snapshot &before) {
+    if (state.at("state")!="ARMING" || state.at("previous_state")!="STAGED" ||
+        state.at("arm_before")!=fingerprint(before)) return false;
+    for (const auto &record:before.pair.records) if (record.upgrade || record.count) return false;
+    raw_step step{};
+    if (raw_plan(&step,before.sectors[0],before.sectors[1],RAW_ARM,nullptr,0) || step.writes!=1) return false;
+    auto after=before;
+    std::memcpy(after.sectors[step.target],step.bytes,RAW_SIZE);
+    return state.at("arm_after")==fingerprint(after) && state.at("arm_successors")==successors(after);
+}
+
 raw_snapshot inspect_pair(int fd) {
     raw_snapshot s{};
     if (flock(fd,LOCK_SH|LOCK_NB) ||

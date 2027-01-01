@@ -197,6 +197,24 @@ int rollback(const Settings &opts,const Path &dir,const Path &boot,const Path &m
     if (identity!=state.at("arm_candidate")) return 5;
     auto read=[&]{auto fd=trial_disk(boot,modules,append); return inspect_pair(fd.get());};
     auto live=read();
+    // A reset between durable intent and RAW write leaves nothing to clear.
+    // Hold the device lock until metadata publication; never re-arm on recovery.
+    if (!known && phase=="ARMING" && state.at("arm_before")==fingerprint(live)) {
+        auto fd=install_disk(boot,modules,append);
+        if (!unwritten_arm(state,inspect_pair(fd.get())) || state.contains("rollback_intent")) return 5;
+        auto cmd=running_cmdline();
+        if (cmd.ends_with('\n')) cmd.pop_back();
+        candidate.verify();
+        if (cmd!=append || cmd.contains("eaidk_ota_") || menu.selected!="rockchip-kernel-"+live_checks().kernel ||
+            !idle_platform(boot) || read_file(path,65536)!=text || current_epoch().boot!=epoch ||
+            interrupted() || !authorized(opts,state,menu.selected)) return 3;
+        json event={{"operation","cancel-unwritten-arm"},{"release",state.at("release")},
+                    {"arm_boot_id",state.at("arm_boot_id")},{"arm_before",state.at("arm_before")},{"boot",epoch}};
+        for (auto key:{"arm_before","arm_after","arm_candidate","arm_successors","arm_boot_id","backend"}) state.erase(key);
+        state["state"]="STAGED";
+        store.publish(state,event);
+        return 0;
+    }
     auto start=retry?restore(state.at("rollback_intent").at("sectors")):live;
     auto hash=fingerprint(start);
     const auto &next=state.at("arm_successors");
