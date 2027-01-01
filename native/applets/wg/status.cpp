@@ -57,12 +57,34 @@ int Monitor::status(std::ostream &out,int64_t now,const std::string &digest) con
         auto r=query(cmd);
         return r.ok()?trim(r.out):std::string{};
     };
-    auto service=[&](const std::string &unit){
-        // systemctl prints inactive/disabled even on nonzero exit.
-        auto active=query({"/usr/bin/systemctl","is-active",unit});
-        auto enabled=query({"/usr/bin/systemctl","is-enabled",unit});
-        return trim(active.out)+"/"+trim(enabled.out);
+    Command units{"wg-quick@"+dev+".service","wg-eaidk-wstunnel.service"};
+    if (cert.board) units.insert(units.end(),{"wg-eaidk-policy.service","wg-eaidk-policy.timer"});
+    else units.push_back("wg-eaidk-firewall.service");
+    auto states=[&](const std::string &action){
+        Command args{"/usr/bin/systemctl",action};
+        args.insert(args.end(),units.begin(),units.end());
+        auto batch=query(args);
+        auto data=rows(batch.out);
+        Settings result;
+        auto valid=[](const std::string &s){
+            return !s.empty() && s.find_first_not_of("abcdefghijklmnopqrstuvwxyz-")==std::string::npos;
+        };
+        // Multi-unit systemctl reports success if ANY unit is active/enabled.
+        // Never assign a partial response to units by position.
+        if (batch.ok() && data.size()==units.size() &&
+            std::ranges::all_of(data,[&](const auto &row){return row.size()==1 && valid(row.front());})) {
+            for (size_t i=0;i<units.size();++i) result[units[i]]=data[i][0];
+        } else for (const auto &unit:units) {
+            auto r=query({args.front(),action,unit});
+            // Nonzero exit still carries inactive/disabled, but not active.
+            auto value=trim(r.out);
+            if (!valid(value) || r.reason!=Stop::exited || (!r.ok() && (value=="active" || value=="enabled"))) value.clear();
+            result[unit]=value;
+        }
+        return result;
     };
+    const auto active=states("is-active"), enabled=states("is-enabled");
+    auto service=[&](const std::string &unit){return active.at(unit)+"/"+enabled.at(unit);};
     auto wg=service("wg-quick@"+dev+".service"), transport=service("wg-eaidk-wstunnel.service");
     out<<std::boolalpha<<"role="<<(cert.board?"board":"server")<<"\niface="<<dev<<"\nwg_service="<<wg
        <<"\ntransport_service="<<transport<<" transport=wss-over-native-ipv6-tcp\n";

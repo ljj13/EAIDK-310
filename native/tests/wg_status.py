@@ -28,6 +28,11 @@ def compare(mode):
                  'wg-eaidk-policy.service', 'wg-eaidk-firewall.service']:
         add('systemctl is-active '+unit, 'inactive' if offline else 'active', 3 if offline else 0)
         add('systemctl is-enabled '+unit, 'enabled')
+    units = ['wg-quick@wg-eaidk.service', 'wg-eaidk-wstunnel.service']
+    units += ['wg-eaidk-policy.service', 'wg-eaidk-policy.timer'] if role == 'board' else ['wg-eaidk-firewall.service']
+    for action in ('is-active', 'is-enabled'):
+        prefix = 'systemctl '+action+' '
+        cmds[prefix+' '.join(units)] = [cmds[prefix+units[0]][0], ''.join(cmds[prefix+u][1] for u in units)]
     add('systemctl --failed --no-legend --plain', 'unit1\nunit2' if offline else '')
     add('ip link show dev wg-eaidk', code=int(offline))
     add('ip -o -4 addr show dev wg-eaidk', '2: wg-eaidk inet 10.66.0.2/24\n2: wg-eaidk inet 10.66.0.4/32')
@@ -71,6 +76,16 @@ def compare(mode):
         assert 'peer1' not in result and 'peer2' not in result
         return result
     if mode == 'active':
+        batch = 'systemctl is-active '+' '.join(units)
+        mixed = probe({batch: [0, 'active\nfailed\ninactive\nactive\n']})
+        assert 'transport_service=failed/enabled' in mixed and 'policy_service=inactive/enabled timer=active/enabled' in mixed
+        assert 'ipv4_egress_policy=active' not in mixed
+        malformed = probe({batch: [0, 'active/bad\n'+'active\n'*3],
+                           'systemctl is-active '+units[0]: [0, 'active/bad\n']})
+        assert 'ipv4_egress_policy=active' not in malformed
+        for rc, data in [(0, 'active\n'), (124, 'active\n'*4), (0, 'active\n'*5), (0, 'active\n'*3+'bad state\n')]:
+            out = probe({batch: [rc, data], 'systemctl is-active '+units[0]: [3, 'failed\n']})
+            assert 'wg_service=failed/enabled' in out and 'ipv4_egress_policy=active' not in out
         key = 'wg show wg-eaidk transfer'
         for row in ('peer2 1 2', 'peer1 1 2\npeer1 3 4', 'peer1 1 2 extra'):
             out = probe({key: [0, row]})
