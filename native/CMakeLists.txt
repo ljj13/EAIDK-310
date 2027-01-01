@@ -43,6 +43,18 @@ add_library(common STATIC lib/common/io.cpp lib/common/runtime.cpp lib/common/pr
 target_link_libraries(common PUBLIC crypto)
 add_executable(eaidk main.cpp)
 target_link_libraries(eaidk PRIVATE common)
+add_executable(eaidk-versions versions.cpp)
+target_link_libraries(eaidk-versions PRIVATE common)
+add_test(NAME native-versions COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/versions.py"
+         ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:eaidk-versions> $<TARGET_FILE:eaidk>)
+set_tests_properties(native-versions PROPERTIES TIMEOUT 180)
+if(NOT CMAKE_CROSSCOMPILING)
+  add_executable(versions-fault tests/versions_fault.cpp versions.cpp)
+  target_link_libraries(versions-fault PRIVATE common)
+  target_link_options(versions-fault PRIVATE -Wl,--wrap=write,--wrap=renameat2,--wrap=rename)
+  add_test(NAME versions-fault COMMAND /usr/bin/python3 -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/versions.py"
+           $<TARGET_FILE:versions-fault> $<TARGET_FILE:eaidk>)
+endif()
 function(applet name)
   if(NOT EAIDK_PROFILE STREQUAL "Rescue" OR name MATCHES "^(health|bootstate|rescue)$")
     target_sources(eaidk PRIVATE applets/${name}/main.cpp)
