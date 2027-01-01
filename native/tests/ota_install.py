@@ -65,8 +65,7 @@ with tempfile.TemporaryDirectory() as tmp:
     conf.write_text(menu)
     assert not list(modules.iterdir()) and not list(boot.glob('Image-*'))
 
-    if routes:
-        from ota_routes import exercise
+    def recovery_tree():
         old = stable.removeprefix('rockchip-kernel-')
         rescue = '6.12.108-eaidk310-zramfix1'
         rescue_dir = boot/'rescue'/rescue
@@ -84,8 +83,23 @@ with tempfile.TemporaryDirectory() as tmp:
                 f'LABEL {stable}\n LINUX /Image-{old}\n INITRD /uInitrd-{old}\n FDT /old.dtb\n'
                 f' APPEND root=UUID={uuid} rootwait\n')
         conf.write_text(menu)
+        return menu, old, rescue, rescue_dir
+
+    menu, old, rescue, rescue_dir = recovery_tree()
+    if routes:
+        from ota_routes import exercise
         run(install)
         (boot/'idle').touch()
+        if not (reconcile or rollback or retire):
+            staged = meta.read_bytes()
+            history = sorted((state/'history').iterdir())
+            for item in (rescue_dir/'Image', boot/'old.dtb', modules/old/'a.ko'):
+                saved = item.read_bytes()
+                item.unlink()
+                run('arm', code=3)
+                assert raw.read_bytes() == original and meta.read_bytes() == staged
+                assert conf.read_text() == menu and sorted((state/'history').iterdir()) == history
+                item.write_bytes(saved)
         (boot/'after-write').touch()
         run('arm', code=72)
         exercise(test, root, json.loads(meta.read_text()), uuid)

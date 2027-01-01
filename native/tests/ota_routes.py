@@ -47,6 +47,12 @@ def exercise(test, root, state, uuid):
     add(boot='fixture')
     add(kernel=stable)
     add(uuid=uuid[:-1]+'2')
+    add(cmd=cmd.replace('rootwait', 'ro'))
+    add(cmd=cmd.rstrip()+' debug')
+    add(pair=fallback, kernel=stable, cmd=base+' debug')
+    for key, pair, kernel, args in [('trial_clear', trial, state['release'], cmd),
+                                    ('fallback_clear', fallback, stable, base)]:
+        add(pair=pair, kernel=kernel, cmd=args, state=state | dict(arm_successors=state['arm_successors'] | {key:[]}))
     for arg in (base, cmd+marker, cmd+' --', cmd+' eaidk_ota_hang_test=1', cmd+' root=/dev/sda',
                 cmd.replace(marker, 'prefix'+marker), cmd.replace(marker, marker+'0'), cmd.replace(uuid, uuid[:-1]+'2')):
         add(cmd=arg)

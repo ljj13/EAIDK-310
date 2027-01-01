@@ -215,12 +215,10 @@ static Route classify(const json *verified,const json &state,const raw_snapshot 
     }
     if (stable_uuid(append)!=mounted || stable_uuid(base)!=mounted) return Route::unknown;
     const auto &next=state.at("arm_successors");
-    if (verified) {
-        if (injected || (current.count!=1 && current.count!=2)) return Route::unknown;
-        auto expected=current.count==1?append+" "+marker:append;
-        if (cmdline!=expected && cmdline!=expected+"\n") return Route::unknown;
-        if (next.at(current.count==1?"trial_clear":"fallback_clear")!=clear_chain(disk)) return Route::unknown;
-    }
+    if ((verified && injected) || (current.count!=1 && current.count!=2)) return Route::unknown;
+    auto expected=current.count==1?append+" "+marker:append;
+    if (cmdline!=expected && cmdline!=expected+"\n") return Route::unknown;
+    if (next.at(current.count==1?"trial_clear":"fallback_clear")!=clear_chain(disk)) return Route::unknown;
     if (current.count==1 && next.at("trial")==fingerprint(disk) && kernel==id && markers==1 && !injected &&
         (phase!="HEALTHY" || state.at("health_boot_id")==boot_id)) return Route::trial;
     if (current.count==2 && next.at("fallback")==fingerprint(disk) && !markers && (verified || kernel!=id) &&
@@ -256,7 +254,13 @@ int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &module
     auto staged=state;
     staged["state"]="STAGED"; // only for rechecking the installed payload, never published
     Candidate conf;
-    try { conf=verify_installed(dir,boot,modules,staged,stable_uuid(append)); }
+    try {
+        conf=verify_installed(dir,boot,modules,staged,stable_uuid(append));
+        // The candidate alone is not a recovery path. Require a complete main
+        // menu, independent rescue entry and all referenced module trees.
+        const auto graph=storage::inventory(boot,modules);
+        if (stable!="rockchip-kernel-"+graph.at("stable").get<std::string>()) return 3;
+    }
     catch (const std::exception &e) { log_error(e.what()); return 3; }
     auto gate=[&] {
         conf.verify();
