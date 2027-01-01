@@ -1,8 +1,7 @@
 #include "rescue.hpp"
 #include "boot_files.hpp"
 #include "raw.h"
-#include <algorithm>
-#include <nlohmann/json.hpp>
+#include "ota_metadata.hpp"
 #include <set>
 #include <sstream>
 #include <unistd.h>
@@ -28,14 +27,17 @@ std::string menu_text(const Path &target) {
     for (auto c:result) require(c=='\n' || c=='\t' || (c>=32 && c<=126));
     return result;
 }
-std::string ota_text(const Path &target) {
+std::string ota_text(const Path &target,int &rc) {
     auto base=checked(target,"var/lib/eaidk-ota");
-    auto data=nlohmann::json::parse(read_file(checked(base,"state.json"),65536),
-        [](int depth,auto,auto &){require(depth<32); return true;});
-    constexpr std::string_view states[]={"IDLE","VERIFIED","STAGED","ARMED","BOOTING","HEALTH_PENDING",
-        "HEALTHY","COMMITTED","ROLLBACK_PENDING","ROLLED_BACK","FAILED"};
+    for (auto name:{".metadata-intent",".prune-intent"}) {
+        if (std::filesystem::symlink_status(base/name).type()!=std::filesystem::file_type::not_found) {
+            rc=1;
+            return "state:      transaction pending\n";
+        }
+    }
+    auto data=update::parse_document(read_file(checked(base,"state.json"),update::state_limit));
+    update::validate_state(data);
     auto state=data.at("state").get<std::string>();
-    require(std::ranges::contains(states,state));
     auto field=[&](const char *key) {
         if (!data.contains(key) || data.at(key).is_null()) return std::string("None");
         auto value=data.at(key).get<std::string>();
@@ -70,7 +72,7 @@ int overview(const Path &target,int disk,std::ostream &out) {
     try { out<<menu_text(target); }
     catch (const std::exception &) { out<<"(extlinux.conf missing or invalid — that is the repair target)\n"; rc=1; }
     out<<"\n== OTA state\n";
-    try { out<<ota_text(target); }
+    try { out<<ota_text(target,rc); }
     catch (const std::exception &) { out<<"state:      unreadable\n"; rc=1; }
     // Read from the existing locked descriptor, not a second open of the device.
     uint8_t a[RAW_SIZE]{},b[RAW_SIZE]{};

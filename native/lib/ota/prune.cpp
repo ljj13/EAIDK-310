@@ -1,5 +1,6 @@
 #include "ota_retire.hpp"
 #include "ota_cleanup.hpp"
+#include "ota_metadata.hpp"
 #include <unistd.h>
 #include <optional>
 #include <sys/random.h>
@@ -151,12 +152,13 @@ json execute(const Path &dir,const Path &boot,const Path &modules,const json &st
         json record{{"binding",binding},{"plan",plan},{"trees",std::move(trees)},{"at",utc()},{"nonce",nonce}};
         auto body=record.dump();
         check(body.size()<=cap);
+        (void)parse_document(body);
         replace_file(path,digest(body)+"\n"+body);
     }
     barrier(dir);
     auto data=read_file(path,cap+65);
     check(data.size()>65 && data[64]=='\n' && digest(data.substr(65))==data.substr(0,64));
-    auto record=json::parse(data.begin()+65,data.end());
+    auto record=parse_document(std::string_view(data).substr(65));
     check(record.at("binding")==binding);
     auto plan=record.at("plan");
     auto current=preview(root,state,graph,0);

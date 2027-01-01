@@ -1,15 +1,14 @@
 #include "ota_store.hpp"
-#include <algorithm>
+#include "ota_metadata.hpp"
 #include <ctime>
 #include <fcntl.h>
-#include <set>
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace eaidk::update {
 namespace {
-constexpr size_t cap = 1024*1024;
+constexpr size_t cap = state_limit;
 constexpr auto pending = ".metadata-intent";
 void check(bool ok, const char *why) {
     if (!ok) throw std::runtime_error(why);
@@ -47,15 +46,6 @@ std::string digest(std::string_view bytes) {
     hash.update(bytes.data(), bytes.size());
     return hash.finish();
 }
-void validate(const json &data) {
-    static constexpr std::string_view names[]{"IDLE", "VERIFIED", "STAGED", "ARMING", "ARMED", "BOOTING",
-        "HEALTH_PENDING", "HEALTHY", "COMMITTING", "COMMITTED", "RETIRING", "ROLLBACK_PENDING", "ROLLED_BACK", "FAILED"};
-    check(data.is_object() && std::ranges::contains(names, data.at("state").get<std::string>()),
-          "invalid OTA state");
-    for (auto key : {"release", "previous_release", "candidate_label", "bundle_sha256", "updated"})
-        if (data.contains(key) && !data.at(key).is_null())
-            check(data.at(key).is_string(), "invalid OTA state field");
-}
 std::string fingerprint(const Path &p) {
     return present(p) ? sha256(p, cap) : "absent";
 }
@@ -71,20 +61,6 @@ std::string stamp(bool compact) {
 
 std::string utc() { return stamp(false); }
 
-static json parse_document(const std::string &text) {
-    check(!text.contains('\0'), "NUL in JSON");
-    std::vector<std::set<std::string>> keys;
-    size_t tokens = 0;
-    return json::parse(text, [&](int depth, json::parse_event_t kind, json &node) {
-        using enum json::parse_event_t;
-        check(depth <= 32 && ++tokens <= 100000, "JSON complexity limit");
-        if (kind == object_start) keys.emplace_back();
-        if (kind == key) check(keys.back().insert(node.get<std::string>()).second, "duplicate JSON key");
-        if (kind == object_end) keys.pop_back();
-        return true;
-    });
-}
-
 json document(const Path &path, size_t limit) { return parse_document(read_file(path, limit)); }
 
 json snapshot(const Path &dir) {
@@ -92,7 +68,7 @@ json snapshot(const Path &dir) {
     auto path = dir/"state.json";
     if (!present(path)) return {{"state", "IDLE"}, {"updated", utc()}, {"history", json::array()}};
     auto data = document(path);
-    validate(data);
+    validate_state(data);
     return data;
 }
 
@@ -107,7 +83,7 @@ Store::Store(const Path &root,Mode mode) : dir(root), guard(acquire(root)) {
 
 void Store::publish(json next, json event) {
     auto previous = read().at("state");
-    validate(next);
+    validate_state(next);
     check(event.is_object(), "invalid history event");
     auto at = utc();
     next["previous_state"] = event["from"] = previous;
@@ -140,7 +116,7 @@ void Store::finish() {
     check(id.ends_with(".json") && id.size() > 22 && id.size() < 64 &&
           id.substr(0,id.size()-5).find_first_not_of("0123456789TZ-") == id.npos, "bad history name");
     const auto &next = intent.at("next"), &event = intent.at("event");
-    validate(next);
+    validate_state(next);
     check(event.at("to") == next.at("state") && event.at("from") == next.at("previous_state") &&
           event.at("at") == next.at("updated"), "inconsistent OTA event");
     const auto state = dir/"state.json", entry = dir/"history"/id;

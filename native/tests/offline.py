@@ -59,6 +59,14 @@ def prune_write():
             saved = pending.read_bytes()
             pending.write_bytes(saved[:-1])
             call(1, '--yes')
+            if mode == 'prune-partial':
+                import hashlib
+                for prefix in (b'"binding":{},', b'"extra":'+b'['*40+b']'*40+b','):
+                    body = b'{'+prefix+saved[66:]
+                    ambiguous = hashlib.sha256(body).hexdigest().encode()+b'\n'+body
+                    pending.write_bytes(ambiguous)
+                    call(1, '--yes')
+                    assert pending.read_bytes()==ambiguous and (staging/'older'/'payload'/'blob').exists()
             pending.write_bytes(saved)
         if mode == 'prune-partial':
             extra = staging/'old'/'payload'/'new'

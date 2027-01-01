@@ -49,9 +49,22 @@ with tempfile.TemporaryDirectory() as tmp:
     menu.write_text(content.replace('fixture', '\x1bhidden'))
     check(1, 'repair target', 'seq=78')
     menu.write_text(content)
-    for bad in ('{', '{"state":"hidden"}', '['*128+']'*128):
+    for bad in ('{', '{"state":"hidden"}', '['*128+']'*128,
+                '{"state":"ARMED","state":"COMMITTED"}', data+'\0junk',
+                '{"state":"IDLE","extra":{"x":1,"x":2}}',
+                '{"state":"IDLE","bundle_sha256":false}', data+' '*1048576):
         state.write_text(bad)
         check(1, 'state:      unreadable', 'seq=78')
+    for phase in ('ARMING','COMMITTING','RETIRING'):
+        state.write_text(json.dumps(dict(state=phase, extra='x'*70000)))
+        check(0, 'state:      '+phase, 'seq=78')
+    state.write_text(data)
+    for name in ('.metadata-intent','.prune-intent'):
+        intent=state.parent/name
+        intent.touch()
+        check(1, 'transaction pending', 'seq=78')
+        assert intent.exists() and state.read_text()==data
+        intent.unlink()
     state.unlink()
     state.symlink_to(menu)
     check(1, 'state:      unreadable')
