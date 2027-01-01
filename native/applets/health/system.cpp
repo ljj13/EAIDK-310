@@ -287,8 +287,7 @@ static Json usb(const Source &src) {
     for (auto &reg : src.entries("/sys/class/regulator","")) {
         auto path="/sys/class/regulator/"+reg;
         if (src.text(path+"/name")!="vcc_host_5v") continue;
-        auto state=src.text(path+"/state");
-        power["state"]=state.empty()?"enabled":state;
+        power["state"]=nullable(src.text(path+"/state"));
         break;
     }
     auto hubs=Json::array(), devices=Json::array();

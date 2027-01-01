@@ -34,6 +34,11 @@ combined = 'systemctl list-units --state=running,failed --full --no-legend --pla
 def check(view):
     expected = legacy['VIEWS'][view]()
     actual = collect(view)
+    if view == 'usb' and (root/'sys/class/regulator/r0/name').exists():
+        state = root/'sys/class/regulator/r0/state'
+        if not state.exists() or not state.read_text().strip():
+            assert expected['usb']['vbus_power']['state'] == ('' if state.exists() else 'enabled')
+            expected['usb']['vbus_power']['state'] = None
     # Legacy conflates unavailable systemd with a successful empty query.
     if 'failed_units' in expected and failed not in responses:
         assert expected['failed_units'] == {'count': 0, 'units': []}
@@ -124,6 +129,10 @@ with tempfile.TemporaryDirectory() as tmp:
         put(bus+'1-2/idVendor','abcd')
         put(bus+'1-2/speed','1.5')
         check('usb')
+        for state in ('', 'disabled', 'enabled'):
+            put('sys/class/regulator/r0/state', state)
+            check('usb')
+            assert collect('usb')['usb']['vbus_power']['state'] == (state or None)
     put('etc/hostname', 'lab')
     put('proc/sys/kernel/random/boot_id', 'test')
     put('proc/uptime', '90.36 20.1')
