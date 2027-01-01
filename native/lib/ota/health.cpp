@@ -1,6 +1,7 @@
 #include "ota_health.hpp"
 #include <arpa/inet.h>
 #include <algorithm>
+#include <charconv>
 #include <sstream>
 
 namespace eaidk::update {
@@ -11,13 +12,27 @@ string strip(const string &s) {
     return start==string::npos ? "" : s.substr(start,s.find_last_not_of(" \t\n\r")-start+1);
 }
 bool address(const string &s,int family) {
-    std::istringstream words(s);
+    auto line=strip(s);
+    if (line.contains('\0') || line.contains('\n')) return false;
+    std::istringstream words(line);
+    string device,state;
+    if (!(words>>device>>state) || device!="eth0" || state!="UP") return false;
     in6_addr bytes{};
+    bool usable=false;
     for (string word; words>>word;) {
-        auto ip=word.substr(0,word.find('/'));
-        if (inet_pton(family,ip.c_str(),&bytes)==1) return true;
+        auto slash=word.find('/');
+        if (slash==string::npos) {
+            if (word=="tentative" || word=="dadfailed") usable=false;
+            continue;
+        }
+        if (usable) return true;
+        unsigned prefix{};
+        auto end=word.data()+word.size();
+        auto parsed=std::from_chars(word.data()+slash+1,end,prefix);
+        usable=parsed.ec==std::errc{} && parsed.ptr==end && prefix<=(family==AF_INET?32u:128u) &&
+               inet_pton(family,word.substr(0,slash).c_str(),&bytes)==1;
     }
-    return false;
+    return usable;
 }
 bool passed(const json &items) {
     return !items.empty() && std::ranges::all_of(items,[](const json &c){return c.at("ok")==true;});
@@ -91,7 +106,9 @@ json Checks::probe(const Path &boot,const string &expected,int retries,int wait)
         std::istringstream row(first);
         string ip,host;
         row>>ip>>host;
-        add("tailscale_online",ts.ok() && host=="eaidk-310" && !first.contains("offline"),first.substr(0,60));
+        in_addr self{};
+        add("tailscale_online",ts.ok() && !first.contains('\0') && inet_pton(AF_INET,ip.c_str(),&self)==1 &&
+            host=="eaidk-310" && !first.contains("offline"),first.substr(0,60));
         if (passed(remote) || attempts>=retries) break;
         pause(wait);
     } while (true);

@@ -89,7 +89,7 @@ Checks live_checks() {
             std::string out="ok";
             if (args.front()=="findmnt") out="rw,relatime";
             if (args.front()=="systemctl") out=args.back()=="is-system-running"?"running":"active";
-            if (args.front()=="ip") out=args[1]=="-4"?"192.0.2.1/24":"2001:db8::1/64";
+            if (args.front()=="ip") out=args[1]=="-4"?"eth0 UP 192.0.2.1/24":"eth0 UP 2001:db8::1/64";
             if (args.front()=="curl") out="204";
             if (args.front()=="tailscale") {
                 out="100.64.0.1 eaidk-310 user linux -";

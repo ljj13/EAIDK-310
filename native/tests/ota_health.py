@@ -1,5 +1,6 @@
 """Replay legacy cmd_health argv and results; never invoke any actual probe."""
 import contextlib
+from copy import deepcopy
 import io
 import json
 from pathlib import Path
@@ -80,6 +81,20 @@ case(expected='')
 case('ping', expected='wrong', tries=0)
 for name in ('peer', 'partial', 'empty', 'dmesg'):
     case(name, tries=1, regression=6 if name == 'dmesg' else 7)
+invalid = [(['ip', '-4'], 'eth0 DOWN 192.0.2.11/24'),
+           (['ip', '-6'], 'eth0 DOWN 2001:db8::1/64'),
+           (['ip', '-4'], 'eth1 UP 192.0.2.11/24'),
+           (['ip', '-4'], 'eth0 UP 192.0.2.11/33'),
+           (['ip', '-6'], 'eth0 UP 2001:db8::1/64 tentative'),
+           (['tailscale', 'status'], 'unknown eaidk-310 user linux -'),
+           (['tailscale', 'status'], '100.64.0.1\x00bad eaidk-310 user linux -')]
+for prefix, output in invalid:
+    sample = deepcopy(cases[0])
+    sample['tries'] = 1
+    step, = (s for s in sample['steps'] if s[0][:2] == prefix)
+    step[2] = output
+    cases.append(sample)
+    answers.append(7)
 cases.append(dict(files={}, steps=[], expected='', tries=11))
 answers.append(None)
 result = subprocess.check_output(sys.argv[1:], text=True, input=''.join(json.dumps(c)+'\n' for c in cases))
@@ -90,4 +105,4 @@ for i, (line, answer) in enumerate(zip(result.splitlines(), answers, strict=True
     if isinstance(answer, int):
         actual = actual[0]
     assert actual == answer, (i, actual, answer)
-print('26 differential, 4 fail-closed regressions, 1 budget refusal PASS')
+print(f'26 differential, {4 + len(invalid)} fail-closed regressions, 1 budget refusal PASS')
