@@ -37,6 +37,7 @@ if [[ $mode == sanitize ]]; then
 fi
 if [[ $target == arm64 ]]; then
     options+=(-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64
+        -DCMAKE_AR:FILEPATH="$CC-ar" -DCMAKE_RANLIB:FILEPATH="$CC-ranlib" -DEAIDK_OPTIMIZE_ARM=ON
         -DCMAKE_OBJCOPY="$OBJCOPY" -DCMAKE_STRIP="$STRIP" -DCMAKE_READELF="$READELF"
         -DCMAKE_SYSROOT="$EAIDK_SYSROOT" -DCMAKE_CROSSCOMPILING_EMULATOR="/usr/bin/qemu-aarch64-static;-cpu;cortex-a53;-L;$EAIDK_SYSROOT"
         -DCMAKE_CXX_FLAGS="${EAIDK_CXXFLAGS[*]} -mcpu=cortex-a53" -DCMAKE_C_FLAGS=-mcpu=cortex-a53

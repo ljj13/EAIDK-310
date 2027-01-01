@@ -10,6 +10,12 @@ import zlib
 def check(objcopy, readelf, binary):
     debug = binary.with_suffix('.debug')
 
+    elf = subprocess.check_output([readelf, '-Whld', '--dyn-syms', binary], text=True, timeout=10)
+    for pattern in (r'Type:\s+DYN\b', r'FLAGS_1.*\bPIE\b', r'GNU_STACK .*\sRW\s',
+                    r'GNU_RELRO\b', r'\bBIND_NOW\b', r'\bUND __stack_chk_fail\b'):
+        if not re.search(pattern, elf):
+            raise ValueError(f'missing ELF protection {pattern} for {binary}')
+
     text = subprocess.check_output([readelf, '-WSn', binary], text=True, timeout=10)
     ident, = re.findall(r'Build ID: ([0-9a-f]{40})\b', text)
     prod = set(re.findall(r'\[\s*\d+\]\s+(\.[^ ]+)', text))

@@ -23,7 +23,15 @@ add_compile_definitions(EAIDK_PROFILE="${EAIDK_PROFILE}" EAIDK_VERSION="${PROJEC
 if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
   add_compile_options(-g1 "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=native"
     "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build" "-ffile-prefix-map=${CMAKE_SYSROOT}=sysroot")
-  add_link_options(-Wl,--build-id=sha1)
+  add_compile_options(-fstack-protector-strong -fPIE)
+  add_link_options(-pie -Wl,--build-id=sha1,-z,relro,-z,now,-z,noexecstack)
+  option(EAIDK_OPTIMIZE_ARM "Apply production size flags outside compare.sh" ON)
+  if(EAIDK_OPTIMIZE_ARM)
+    add_compile_options(-ffunction-sections -fdata-sections -fvisibility=hidden)
+    # LTRANS emits its own DWARF compilation directory at link time.
+    add_link_options(-Wl,--gc-sections "-ffile-prefix-map=${CMAKE_BINARY_DIR}=build"
+      "-ffile-prefix-map=${CMAKE_SOURCE_DIR}=native" "-ffile-prefix-map=${CMAKE_SYSROOT}=sysroot")
+  endif()
 endif()
 include_directories(include)
 include_directories(SYSTEM "${CMAKE_BINARY_DIR}/headers/usr/include")
@@ -321,3 +329,18 @@ set_target_properties(dispatch-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE
 add_custom_command(TARGET dispatch-test POST_BUILD COMMAND ${CMAKE_COMMAND} -E create_symlink eaidk "$<TARGET_FILE_DIR:dispatch-test>/eaidk-echo")
 add_test(NAME direct COMMAND dispatch-test echo --literal)
 add_test(NAME alias COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} "${CMAKE_BINARY_DIR}/fixture/eaidk-echo" --literal)
+if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64" AND EAIDK_OPTIMIZE_ARM)
+  # Fat archives also supply ordinary objects for the --wrap fault fixtures.
+  # Only production links consume IR, so test interposition remains observable.
+  get_property(targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(t IN LISTS targets)
+    get_target_property(kind ${t} TYPE)
+    if(kind MATCHES "^(STATIC|OBJECT)_LIBRARY$" OR t MATCHES "^(eaidk|eaidk-trial-feed)$")
+      target_compile_options(${t} PRIVATE -flto=4 -ffat-lto-objects)
+    elseif(kind STREQUAL "EXECUTABLE")
+      target_link_options(${t} PRIVATE -fno-lto)
+    endif()
+  endforeach()
+  target_link_options(eaidk PRIVATE -flto=4)
+  target_link_options(eaidk-trial-feed PRIVATE -flto=4)
+endif()

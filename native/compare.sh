@@ -28,7 +28,7 @@ measure() {
         plugin=(-DCMAKE_AR="${CROSS_COMPILE}gcc-ar" -DCMAKE_RANLIB="${CROSS_COMPILE}gcc-ranlib")
     fi
     mkdir "$name"
-    cmake -S "$src/native" -B obj -G Ninja "${plugin[@]}" -DEAIDK_PROFILE=Full -DEAIDK_REVISION="$rev" \
+    cmake -S "$src/native" -B obj -G Ninja "${plugin[@]}" -DEAIDK_OPTIMIZE_ARM=OFF -DEAIDK_PROFILE=Full -DEAIDK_REVISION="$rev" \
         -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER="$CC" -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_SYSROOT="$EAIDK_SYSROOT" \
         -DCMAKE_OBJCOPY="$OBJCOPY" -DCMAKE_READELF="$READELF" -DCMAKE_STRIP="$out/capture" \
