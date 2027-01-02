@@ -15,9 +15,7 @@ void check(bool ok,const char *why) {
 }
 bool present(const Path &p) { return fs::symlink_status(p).type()!=fs::file_type::not_found; }
 void trusted(const Path &p,bool directory) {
-    struct stat st{};
-    check(!lstat(p.c_str(),&st) && st.st_uid==geteuid() && !(st.st_mode&0022) &&
-          (directory?S_ISDIR(st.st_mode):S_ISREG(st.st_mode) && st.st_nlink==1),"unsafe staged object");
+    check(storage::trusted_install_node(p,directory),"unsafe staged object");
 }
 void barrier(const Path &p,bool directory=true) {
     Fd fd(open(p.c_str(),O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|(directory?O_DIRECTORY:0)));

@@ -27,8 +27,7 @@ Path directory(Path parent,const Path &name) {
             ensure(!chmod(child.c_str(),0755),"deployment directory permissions");
             flush(parent);
         }
-        struct stat st{};
-        ensure(!lstat(child.c_str(),&st) && S_ISDIR(st.st_mode) && !st.st_uid && !(st.st_mode&0022),
+        ensure(!geteuid() && storage::trusted_install_node(child,true),
                "unsafe deployment directory");
         parent=child;
     }
@@ -89,7 +88,8 @@ void deploy(const Path &root,const Archive &a,const Payload &p) {
     flush(root/"boot");
     auto staged=directory(modstage.path,a.release);
     auto verify=[&](const std::string &name,const Path &path) {
-        ensure(!interrupted() && sha256(path,96*mib)==p.hashes.at(name),"recovery readback failed");
+        ensure(!interrupted() && storage::trusted_install_node(path,false) &&
+               sha256(path,96*mib)==p.hashes.at(name),"recovery readback failed");
     };
     auto copy=[&](const std::string &name,const Path &dest) {
         ensure(!interrupted(),"recovery cancelled");
@@ -113,7 +113,7 @@ void deploy(const Path &root,const Archive &a,const Payload &p) {
     modstage.publish(staged,tree);
     for (auto &name:bootfiles) {
         auto dest=root/name;
-        if (!fs::exists(dest) || sha256(dest,96*mib)!=p.hashes.at(name))
+        if (!fs::exists(dest) || !storage::trusted_install_node(dest,false) || sha256(dest,96*mib)!=p.hashes.at(name))
             bootstage.publish(bootstage.path/dest.filename(),dest);
     }
     for (auto &[name,hash]:p.hashes) if (name.starts_with(prefix)) verify(name,tree/name.substr(prefix.size()));

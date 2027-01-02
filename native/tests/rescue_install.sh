@@ -111,6 +111,8 @@ for m in json.load(sys.stdin)["files"]:
     name=m["path"]
     if name.startswith(("boot/", "root/lib/modules/")):
         path=root/name.removeprefix("root/")
+        st=path.lstat()
+        assert st.st_uid==st.st_gid==0 and st.st_nlink==1 and st.st_mode==0o100644, path
         assert path.stat().st_size==m["size"] and hashlib.sha256(path.read_bytes()).hexdigest()==m["sha256"], path
         count+=1
 assert count>2700

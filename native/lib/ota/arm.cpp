@@ -9,7 +9,6 @@
 #include <cstring>
 #include <iostream>
 #include <sys/file.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 namespace eaidk::update {
@@ -17,9 +16,7 @@ namespace {
 // Admission only: never make clearing an existing trial depend on new permissions.
 void recovery_gate(const Path &boot,const Path &modules,const std::string &stable) {
     auto trusted=[](const Path &path) {
-        struct stat st{};
-        if (lstat(path.c_str(),&st) || st.st_uid!=geteuid() || (st.st_mode&0022) ||
-            !(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode)))
+        if (!storage::trusted_install_node(path,std::filesystem::is_directory(std::filesystem::symlink_status(path))))
             throw Conflict("untrusted recovery module path: "+path.string());
     };
     trusted(modules);

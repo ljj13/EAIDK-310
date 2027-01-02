@@ -3,12 +3,24 @@
 #include <fcntl.h>
 #include <linux/openat2.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <set>
 #include <sstream>
 
 namespace eaidk::storage {
+// Production installers require root. Unprivileged tests own their private trees.
+bool trusted_install_node(const Path &path,bool directory) {
+    struct stat st{};
+    if (lstat(path.c_str(),&st) || st.st_uid!=geteuid() || st.st_gid!=(geteuid()?getegid():0) ||
+        (st.st_mode&07022) || !(directory?S_ISDIR(st.st_mode):S_ISREG(st.st_mode) && st.st_nlink==1)) return false;
+    auto absent=[&](const char *key) {
+        return lgetxattr(path.c_str(),key,nullptr,0)<0 && errno==ENODATA;
+    };
+    return absent("system.posix_acl_access") && (!directory || absent("system.posix_acl_default"));
+}
+
 static void validate_name(std::string_view name) {
     constexpr auto allowed="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_+.@/-";
     if (name.empty() || name.size()>4095 || name.find_first_not_of(allowed)!=name.npos ||

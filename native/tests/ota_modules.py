@@ -1,5 +1,6 @@
 """Atomic tree publish: interrupted copy, marker, sync, rename and parent sync."""
 import errno
+import os
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,15 @@ with tempfile.TemporaryDirectory() as tmp:
     expected = {k[len(tree):]: v for k, v in original.items() if k.startswith(tree)}
     marker = '.eaidk-ota-installed'
     expected[marker] = f'release={release}\nbundle={digest(bundle.read_bytes())}\n'.encode()
+    mapped = os.geteuid() == 0 and any(int(lo) <= 1001 < int(lo)+int(n)
+        for lo, _, n in map(str.split, Path('/proc/self/gid_map').read_text().splitlines()))
+    if mapped:
+        os.chown(modules, -1, 1001)
+        modules.chmod(0o2755)
+        run(code=88)
+        assert not list(modules.iterdir())
+        os.chown(modules, -1, 0)
+        modules.chmod(0o755)
     # Marker write, file and parent sync; three file and two directory syncs;
     # publish and module-parent sync. No incomplete release may be visible.
     for step in range(1, 11):
@@ -45,6 +55,13 @@ with tempfile.TemporaryDirectory() as tmp:
     inode = target.stat().st_ino
     run()
     assert target.stat().st_ino == inode
+    if mapped:
+        for item in (target, target/'modules.dep', target/marker):
+            os.chown(item, -1, 1001)
+            run(code=88)
+            assert item.stat().st_gid == 1001 and contents() == expected
+            os.chown(item, -1, 0)
+        run()
     for name, data in expected.items():
         file = target/name
         file.unlink()
