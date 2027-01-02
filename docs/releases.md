@@ -12,6 +12,26 @@ Previous is 6.18.55 **wifi3**, not the older zramfix1 release below.
 The unchanged failsafe-raw assets remain in v2026.10.06. Daily Actions
 artifacts are candidates, not replacements for this tested bundle.
 
+## Native utilities — experimental pre-release
+
+**v2027.01.02** is an experimental pre-release of **Native Utilities 0.1.0
+RC1**, not a production promotion to 1.0.0. It is built and tested in CI from
+`d7bbe4c0189cb16c97ce347985303431a71e53e4` and attaches ten assets: an ARM64
+`.deb`, an ARM64 tar.zst, separate main/versions/feeder debug symbols,
+build/runtime metadata, a generated source archive, validation notes and
+`SHA256SUMS`.
+
+The CI-built main ELF is a distinct build from the `519caef` binary deployed
+in production, so the pre-release is not represented as that deployed
+binary's identity. The independently shipped versions helper
+(`d34af8a6…`) and trial feeder (`00c39936…`) match the deployed hashes. The
+release contains no new kernel, U-Boot, Rescue TF image or claim of physical
+OTA/watchdog validation. The board-validated kernel and unchanged
+failsafe-raw assets remain the earlier releases described below. GitHub's
+asset digests, all ten downloads and their SHA256SUMS were read back and
+verified; this does not turn the candidate into production-qualified
+software.
+
 ## Historical
 
 **v2026.10.07** — Linux 6.18.55-eaidk310-zramfix1 stable

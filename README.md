@@ -19,43 +19,76 @@ Match the **full** kernel release: the v2026.10.07 zramfix1 bundle is not
 the wifi3 fallback. The unchanged U-Boot assets are in
 [v2026.10.06](https://github.com/ljj13/EAIDK-310/releases/tag/v2026.10.06).
 
-## Native system utilities: deployed build vs. main
+## Native system utilities: production deployment
 
 [`native/`](native/) implements a BusyBox-style multicall program, not a
 BusyBox fork. Five C++23 applets share a C23 RAW-only bootstate library;
 the C23 trial watchdog feeder is a separate executable. The reference board
-runs Full 0.1.0 at `5e90c83` on all six entry points. A locally authorized
-same-kernel trial verified watchdog handoff, commit and normal reboot.
-Legacy programs remain available for rollback. **No automatic deployment.**
+runs the production deployment built from
+`519caef384a4f6e36e95f2ac3ee902006b7ab096` (Full 0.1.0, GCC 16.2.0) through
+its native entry points. The retired Python and shell management
+implementations are not on the board anymore. The earlier native build
+`5e90c83` is retained only as the previous version slot.
+
+The production `/opt/eaidk-native-versions` store holds the current and
+previous native builds. The independent `/usr/local/sbin/eaidk-versions`
+helper checks, switches, repairs and prunes that store without invoking a
+damaged `eaidk` binary: a real rollback to `5e90c83`, activation back to
+`519caef`, and repair of a live broken activation link were verified on the
+board. The separately packaged feeder is preserved for fallback, but
+`eaidk-versions` does not switch it. **CI uploads inactive candidates; it
+does not automatically deploy them.**
 Use [privileged read-only checks](docs/native.md#on-device-validation) for OTA state.
 
 See [Native build and test guide](docs/native.md) for the pinned GNU16 AArch64
 toolchain, CMake/Ninja, Cortex-A53 QEMU, fault injection and package layout.
 [Native utilities CI](https://github.com/ljj13/EAIDK-310/actions/workflows/native.yml)
 publishes inactive candidates, not kernel releases or evidence of board trials.
+The clearly marked experimental
+[v2027.01.02 pre-release](https://github.com/ljj13/EAIDK-310/releases/tag/v2027.01.02)
+attaches the 0.1.0 RC1 candidate packages built from `d7bbe4c`, with source,
+checksums and validation limits. This is not a 1.0.0 promotion or a
+replacement for the board-validated kernel releases. Its main binary is a
+distinct build from the deployed `519caef` binary; the independently shipped
+versions helper and feeder hashes match the production deployment.
 
-On main, `eaidk-versions` can switch a **separate** store of verified main
-executables without running a damaged one. It does not switch the watchdog
-feeder. The [experimental rescue TF builder](rescue/native_tf.py) supplies
-an offline console and its own runtime. Image inspection and QEMU user-mode
+The [experimental rescue TF builder](rescue/native_tf.py) supplies an
+offline console and its own runtime. Image inspection and QEMU user-mode
 tests do not establish that the board can boot this card. Keep independent
-recovery media and the legacy fallback until physical validation.
+recovery media and the native previous-version/feeder fallback until
+physical validation.
 
 ### Cortex-A53 measurements
 
-Warm medians in ms on the reference board, alternating before/after order
-after one initial pair. Each row compares the individual change against its
-own baseline, not the final package against the deployed release.
+End-to-end warm-start measurements in ms on the production Cortex-A53
+board, comparing the deployed `5e90c83` and `519caef` binaries side by side
+in alternating order (two warm-ups per command; 30 runs for light commands,
+15 for `wg status`/`wg cert-status`, 7 for OTA inventory/audit). Every sample
+exited successfully; CPU and peak RSS are child measurements from
+fork/`wait4`. This is the complete recorded table, including noise and
+small regressions—not a claim that every command became faster.
 
-| Operation | Pairs | Before | After |
-| --- | ---: | ---: | ---: |
-| `health status` (one systemd snapshot) | 30 | 134.28 | 88.06 |
-| Offline inventory, all three roles (8,286 modules) | 12 | 1184.22 | 695.80 |
-| WG unit queries only (8 → 2 systemctl calls) | 15 | 375.41 | 125.94 |
+| Command | n | Old median | New median | Old P95 | New P95 | CPU old → new | Peak RSS KiB old → new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `version --json` | 30 | 31.247 | 31.603 | 32.447 | 32.974 | 27.654 → 28.490 | 8208 → 8208 |
+| `health --json status` | 30 | 140.639 | 102.009 | 149.551 | 110.401 | 123.992 → 86.196 | 8228 → 8228 |
+| `bootstate inspect strict` | 30 | 32.276 | 33.134 | 36.355 | 34.582 | 29.517 → 29.497 | 8252 → 8252 |
+| `ota --json status` | 30 | 34.283 | 35.067 | 35.364 | 37.501 | 30.901 → 31.592 | 8276 → 8276 |
+| `wg cert-status` | 15 | 196.281 | 197.333 | 631.566 | 246.213 | 69.297 → 68.637 | 10772 → 10776 |
+| `wg status` | 15 | 711.787 | 394.146 | 756.798 | 413.018 | 573.319 → 330.019 | 8852 → 8792 |
+| `ota --json inventory` | 7 | 1245.648 | 724.648 | 1258.029 | 727.856 | 1240.317 → 720.226 | 10128 → 10252 |
+| `ota --json audit` | 7 | 1247.120 | 731.580 | 1261.293 | 737.399 | 1240.661 → 725.486 | 10188 → 10244 |
 
-These are not end-to-end measurements of privileged `ota audit`, `ota
-inventory` or `wg status`. The offline check still reads the boot files;
-the WG measurement excludes TLS and data-plane probes.
+The measured gains are concentrated where the hot paths changed:
+`wg status` median falls 44.6% (P95 45.4%) and its child CPU time 42.4%;
+`ota inventory` and `ota audit` drop 41.8% and 41.3% in median wall time;
+`health status --json` drops 27.5%. Peak RSS for `wg status` changes only
+8,852 → 8,792 KiB (about 60 KiB lower), and OTA inventory/audit peak RSS is
+slightly higher (124/56 KiB). The production multicall ELF is 987,408 bytes
+versus 1,191,936 bytes, but the separately packaged feeder (67,752 bytes)
+and versions helper (67,936 bytes) are additional files; this is not a
+claim of net deployment-size reduction. These measurements do not cover
+power-loss durability or hardware OTA recovery.
 
 ## OTA flow
 
@@ -197,7 +230,7 @@ backup/recovery procedure (see [recovery boundaries](docs/emmc-recovery.md)).
 | Feature | Evidence / limitation |
 | --- | --- |
 | eMMC, Ethernet, zram (LZ4), remote access | Verified on the reference board |
-| Trial watchdog | Handoff verified; no new native no-feed test on this build |
+| Trial watchdog | Handoff verified historically; native feeder deployed; no new physical feeder-stop test on this build |
 | CYW43455 Wi-Fi / Bluetooth | Unresolved hardware issue; wifi3 denotes SDIO 1-bit and power sequencing changes, not working radio support |
 | USB3 / UAS | External data path unverified |
 | Native rescue TF | Experimental; physical boot not tested |
