@@ -9,14 +9,20 @@ the unpromoted stable DEFAULT, not the rescue entry.
 
 A prepared rescue TF card is an independent boot path: U-Boot's
 `boot_targets=mmc1 mmc0 …` scans the SD before eMMC, so a card with a
-bootable prefix boots without touching eMMC.  Since P10 the card is
-produced by an automated, hash-pinned flow:
-`rescue/build-rescue-tf.sh` (image) + `rescue/verify-rescue-tf.sh`
-(loopback acceptance), with the on-card `eaidk-rescue` repair toolkit.
-See [rescue/README-P10.md](../rescue/README-P10.md) for provenance,
-layout and the double-run verification record.  The final write-to-card
-and boot test remain physical steps
-(RESCUE_TF_STATUS=READY_FOR_PHYSICAL_VALIDATION).
+The current experimental image flow is
+[`rescue/native_tf.py`](../rescue/native_tf.py), run as an unprivileged
+user on ext4. It verifies the pinned loader and kernel-bundle digests,
+builds a Rescue root without the production rootfs, checks the resulting
+filesystems and reproduces the boot files and on-image native tools in
+an offline AArch64 user-mode QEMU chroot. Its output is an experimental
+image unless separately validated on physical media.
+
+The P10 shell flow (`rescue/build-rescue-tf.sh` plus
+`rescue/verify-rescue-tf.sh`) and its
+[`README-P10.md`](../rescue/README-P10.md) are retained as historical
+provenance, not as the current build entry. The final write-to-card and
+boot test remain physical steps; an emulated result does not establish
+BootROM, PID 1 or serial-console recovery.
 
 ## Bootloader-level failure (on-site only)
 
