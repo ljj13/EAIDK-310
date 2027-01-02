@@ -94,6 +94,20 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert result['arm_after']==digest(encode(79,0,1)+encode(78,0,0))
                 assert result['arm_successors']['trial']==digest(encode(79,0,1)+encode(80,1,1))
         if sys.argv[1]=='--cli':
+            authorize(label)
+            preview()  # no independent recovery entry
+        rescue='6.12.108-eaidk310-zramfix1'
+        directory=boot/'rescue'/rescue
+        directory.mkdir(parents=True)
+        for item in ('Image','uInitrd','board.dtb'):
+            (directory/item).write_bytes(b'fixture')
+        tree=base/'modules'/rescue
+        tree.mkdir()
+        (tree/'a.ko').write_bytes(b'module')
+        (tree/'modules.dep').write_text('a.ko:\n')
+        stable.write_text(stable.read_text()+f'label rescue\n LINUX /rescue/{rescue}/Image\n'
+                          f' INITRD /rescue/{rescue}/uInitrd\n FDT /rescue/{rescue}/board.dtb\n APPEND {append}\n')
+        if sys.argv[1]=='--cli':
             file.rename(folder/('known-good-'+pin+'.tar.zst'))
             prefix=[*test,'--state-dir',folder,'--boot-dir',boot,'--modules-dir',base/'modules',
                     '--config-dir',base,'--run-dir',base/'run','--json']
@@ -110,7 +124,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 cli('prepare',3,(key,'invalid'))
             assert cli('preview')['state']=='PREVIEW'
             assert cli('prepare')['state']=='ARMING'
+            saved=meta.read_bytes()
+            tree.chmod(0o777)
+            denied=subprocess.run([*prefix,'--backend','raw','known-good','arm','--bundle-sha256',pin],
+                                  capture_output=True,timeout=300)
+            assert denied.returncode==1 and b'untrusted recovery module path' in denied.stderr,denied
+            assert raw.read_bytes()==original and meta.read_bytes()==saved
             cli('cancel-unarmed')
+            tree.chmod(0o755)
             assert raw.read_bytes()==original and json.loads(meta.read_text())['state']=='COMMITTED'
             cli('prepare')
             assert cli('arm')['state']=='ARMED'

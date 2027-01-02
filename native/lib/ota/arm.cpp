@@ -9,10 +9,33 @@
 #include <cstring>
 #include <iostream>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace eaidk::update {
 namespace {
+// Admission only: never make clearing an existing trial depend on new permissions.
+void recovery_gate(const Path &boot,const Path &modules,const std::string &stable) {
+    auto trusted=[](const Path &path) {
+        struct stat st{};
+        if (lstat(path.c_str(),&st) || st.st_uid!=geteuid() || (st.st_mode&0022) ||
+            !(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode)))
+            throw Conflict("untrusted recovery module path: "+path.string());
+    };
+    trusted(modules);
+    const auto graph=storage::inventory(boot,modules);
+    if (stable!="rockchip-kernel-"+graph.at("stable").get<std::string>()) throw Conflict("stable menu mismatch");
+    size_t visited=0;
+    for (const auto &role:graph.at("protected").items()) {
+        auto tree=storage::checked(modules,role.key());
+        trusted(tree);
+        for (std::filesystem::recursive_directory_iterator it(tree),end;it!=end;++it) {
+            if (interrupted() || ++visited>262144 || it.depth()>64) throw Conflict("module audit interrupted or oversized");
+            trusted(it->path());
+        }
+    }
+}
+
 std::string fingerprint(const raw_snapshot &s) {
     Sha256 sum;
     sum.update(reinterpret_cast<const char *>(&s.sectors),sizeof s.sectors);
@@ -117,6 +140,7 @@ json known_good_prepare(const Settings &opts,const Path &dir,const Path &boot,co
     auto original=read_file(path,65536);
     auto identity=known_good_files(boot,modules,file,scratch,state,pin,append,stable_uuid(append));
     auto stable=identity.at("stable_default").get<std::string>();
+    if (!cancel && !acknowledge) recovery_gate(boot,modules,stable);
     json binding={{"candidate_identity",identity},{"release",state.at("release")},{"bundle_sha256",pin}};
     if (store.read()!=saved || read_file(path,65536)!=original || running_cmdline()!=cmd ||
         live_checks().kernel!=state.at("release").get<std::string>() || fingerprint(inspect_pair(fd.get()))!=fingerprint(before) ||
@@ -267,10 +291,7 @@ int arm(const Settings &opts,const Path &dir,const Path &boot,const Path &module
     Candidate conf;
     try {
         conf=verify_installed(dir,boot,modules,staged,stable_uuid(append));
-        // The candidate alone is not a recovery path. Require a complete main
-        // menu, independent rescue entry and all referenced module trees.
-        const auto graph=storage::inventory(boot,modules);
-        if (stable!="rockchip-kernel-"+graph.at("stable").get<std::string>()) return 3;
+        recovery_gate(boot,modules,stable);
     }
     catch (const std::exception &e) { log_error(e.what()); return 3; }
     auto gate=[&] {

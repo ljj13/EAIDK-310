@@ -94,6 +94,20 @@ with tempfile.TemporaryDirectory() as tmp:
         if not (reconcile or rollback or retire):
             staged = meta.read_bytes()
             history = sorted((state/'history').iterdir())
+            if os.geteuid() == 0 and os.access('/proc/self/uid_map', os.R_OK):
+                ranges = Path('/proc/self/uid_map').read_text().splitlines()
+                if any(int(lo) <= 1001 < int(lo)+int(count) for lo, _, count in map(str.split, ranges)):
+                    os.chown(modules/rescue, 1001, -1)
+                    run('arm', code=3)
+                    assert raw.read_bytes() == original and meta.read_bytes() == staged
+                    os.chown(modules/rescue, 0, 0)
+            for item in (modules, modules/rescue, modules/rescue/'a.ko', modules/old/'modules.dep'):
+                mode = item.stat().st_mode
+                item.chmod(mode | 0o020)
+                run('arm', code=3)
+                assert raw.read_bytes() == original and meta.read_bytes() == staged
+                assert conf.read_text() == menu and sorted((state/'history').iterdir()) == history
+                item.chmod(mode)
             for item in (rescue_dir/'Image', boot/'old.dtb', modules/old/'a.ko'):
                 saved = item.read_bytes()
                 item.unlink()
