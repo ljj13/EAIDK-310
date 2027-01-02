@@ -52,11 +52,11 @@ replacement for the board-validated kernel releases. Its main binary is a
 distinct build from the deployed `519caef` binary; the independently shipped
 versions helper and feeder hashes match the production deployment.
 
-The [experimental rescue TF builder](rescue/native_tf.py) supplies an
-offline console and its own runtime. Image inspection and QEMU user-mode
-tests do not establish that the board can boot this card. Keep independent
-recovery media and the native previous-version/feeder fallback until
-physical validation.
+The experimental Rescue TF build and distribution path is retired. The
+protected eMMC **6.12.108** rescue kernel, its boot files, the native
+`eaidk rescue` applet and the previous native slot/feeder fallback remain.
+Historical TF images are not rebuilt or republished; see
+[Rescue strategy](docs/rescue-tf.md).
 
 ### Cortex-A53 measurements
 
@@ -167,7 +167,7 @@ tools/        eMMC backup/flash libs, serial capture, U-Boot packaging
 tests/        release/publication gates
 docs/         build, recovery and status documentation
 evidence/     machine-readable acceptance records
-rescue/       experimental native TF builder and historical asset checks
+rescue/       historical release-asset verifier (no TF image builder)
 ```
 
 Historical releases and per-release metadata live on
@@ -233,7 +233,7 @@ backup/recovery procedure (see [recovery boundaries](docs/emmc-recovery.md)).
 | Trial watchdog | Handoff verified historically; native feeder deployed; no new physical feeder-stop test on this build |
 | CYW43455 Wi-Fi / Bluetooth | Unresolved hardware issue; wifi3 denotes SDIO 1-bit and power sequencing changes, not working radio support |
 | USB3 / UAS | External data path unverified |
-| Native rescue TF | Experimental; physical boot not tested |
+| Native rescue TF | Retired; no current builder or published image. eMMC rescue kernel and native recovery remain |
 | HDMI, audio, GPU, battery-backed RTC, ST7789 | Not qualified on this kernel |
 
 ## Incident note

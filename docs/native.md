@@ -37,12 +37,14 @@ pkg="$out/candidate-$(git rev-parse HEAD)"
 )
 ```
 
-The tar.zst and arm64 deb carry the same `usr/local` layout under
-`/opt/eaidk-native-candidate`. `bin/eaidk` dispatches by subcommand or by
+Native Utilities 1.0.0 produces an inactive staging package named
+`eaidk-native`, with versioned release files `eaidk-native_1.0.0_arm64.deb`
+and `eaidk-native_1.0.0_arm64.tar.zst`. Both formats carry the same
+`usr/local` layout under `/opt/eaidk-native`. `bin/eaidk` dispatches by subcommand or by
 five `sbin/eaidk-*` symlinks. `sbin/eaidk-trial-feed` and
 `sbin/eaidk-versions` are independent executables.
 The package does not activate units, replace commands or migrate state.
-Both formats also install `/usr/share/doc/eaidk-native-candidate/copyright`
+Both formats also install `/usr/share/doc/eaidk-native/copyright`
 with the repository license and the locked JSON header package's notices.
 This is not a corresponding-source archive. Distribute the matching source
 and build inputs with any binary release; CI artifacts are test candidates.
@@ -152,7 +154,7 @@ power loss or deliberate hardware faults. Never start the feeder as a probe.
 | --- | --- |
 | `eaidk health` | System, boot, storage, USB, network and WireGuard views |
 | `eaidk bootstate` | C23 RAW ABI v1, redundant 512-byte records, no filesystem backend |
-| `eaidk rescue` | TF-only recovery, GPT, filesystems, offline menu, kernel and pinned restore windows |
+| `eaidk rescue` | Recovery volumes, GPT, filesystems, offline menu, kernel and pinned restore windows |
 | `eaidk ota` | Bundle and module checks, local authorization, trial, commit, rollback and retirement |
 | `eaidk wg` | P13 strict TLS, policy, NAT, diagnostics and guard; MTU 1280, 15 s timer, 2/3 failure thresholds, 90 s cooldown |
 | `eaidk-trial-feed` | Independent C23 watchdog lifecycle, libc and zlib only |
@@ -160,8 +162,8 @@ power loss or deliberate hardware faults. Never start the feeder as a probe.
 Rescue omits OTA and WG applets. The executables do not wrap legacy scripts.
 Python and Shell remain build/test dependencies; feature-specific external
 services and commands may have their own interpreter requirements. The
-shipped package uses the non-activating candidate layout, so it is **not** a
-drop-in production upgrade. Check CLI, JSON and exit
+shipped package uses the non-activating staging layout, so extraction alone
+is **not** a production upgrade or activation. Check CLI, JSON and exit
 codes against consumers, especially stricter rejection paths. Review trusted
 root ownership of OTA state, revalidation of legacy staged bundles, matching
 feeder and unit paths, and WG alias identity before any separately authorized

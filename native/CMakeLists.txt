@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(eaidk VERSION 0.1.0 LANGUAGES C CXX)
+project(eaidk VERSION 1.0.0 LANGUAGES C CXX)
 foreach(lang C CXX)
   if(NOT CMAKE_${lang}_COMPILER_ID STREQUAL "GNU" OR NOT CMAKE_${lang}_COMPILER_VERSION VERSION_EQUAL 16.2.0)
     message(FATAL_ERROR "Use the locked GNU 16.2.0 toolchain")

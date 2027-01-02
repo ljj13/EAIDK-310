@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run as root inside unshare -n, with a locally verified candidate and trixie sysroot.
+# Run as root inside unshare -n, with a locally verified release package and trixie sysroot.
 # binfmt_misc qemu-aarch64 must support fixed interpreter (F). No guest mounts.
 set -euo pipefail
 [[ $EUID == 0 && ! /proc/self/ns/net -ef /proc/1/ns/net ]]
@@ -10,8 +10,8 @@ libs=$(realpath "$2/usr/lib/aarch64-linux-gnu")
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 [[ $(findmnt -no FSTYPE -T "$root") == ext4 ]]
-dpkg-deb -x "$pkg/eaidk-native-candidate_arm64.deb" "$root"
-base=/opt/eaidk-native-candidate/usr/local
+dpkg-deb -x "$pkg/eaidk-native_1.0.0_arm64.deb" "$root"
+base=/opt/eaidk-native/usr/local
 mkdir -p "$root"/{lib/aarch64-linux-gnu,proc,dev,tmp,sys,run,etc,state/history}
 cp -L "$libs/ld-linux-aarch64.so.1" "$root/lib/"
 for so in libc.so.6 libm.so.6 libgcc_s.so.1 libstdc++.so.6 libssl.so.3 libcrypto.so.3 libz.so.1 libzstd.so.1; do
@@ -22,17 +22,17 @@ from pathlib import Path
 import subprocess, sys, struct, zlib
 root = Path(sys.argv[1])
 files = [f for f in root.rglob('*') if not f.is_dir()]
-notice = root/'usr/share/doc/eaidk-native-candidate/copyright'
+notice = root/'usr/share/doc/eaidk-native/copyright'
 assert notice.is_file() and not notice.is_symlink() and notice.stat().st_mode & 0o7777 == 0o644
 for text in ('GNU GENERAL PUBLIC LICENSE', 'Version 2, June 1991', 'Niels Lohmann',
              'Florian Loitsch', 'Bjoern Hoehrmann', 'Permission is hereby granted'):
     assert text in notice.read_text(), text
 files.remove(notice)
 assert len(files) == 17
-assert (root/'opt/eaidk-native-candidate/usr/local/sbin/eaidk-versions').is_file()
+assert (root/'opt/eaidk-native/usr/local/sbin/eaidk-versions').is_file()
 for f in files:
     if f.is_symlink():
-        assert f.resolve(strict=True) == root/'opt/eaidk-native-candidate/usr/local/bin/eaidk'
+        assert f.resolve(strict=True) == root/'opt/eaidk-native/usr/local/bin/eaidk'
     else:
         assert 'AArch64' in subprocess.check_output(['readelf','-h',f], text=True)
 with (root/'disk').open('wb') as disk:

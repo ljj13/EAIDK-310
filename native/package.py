@@ -13,7 +13,7 @@ import tempfile
 
 from staging import digest, require, stage
 
-NAME = 'eaidk-native-candidate'
+NAME = 'eaidk-native'
 PREFIX = Path('opt') / NAME
 NOTICE = Path('usr/share/doc') / NAME / 'copyright'
 NATIVE = Path(__file__).resolve().parent
@@ -109,15 +109,15 @@ def package(build, revision, dest, epoch):
               cpu='cortex-a53', activation=False, release_flags=flags,
               binutils=run(os.environ['LD'], '--version').splitlines()[0]))
         payload.chmod(0o755)
-        tar = out/(NAME+'-arm64.tar.zst')
+        tar = out/f'{NAME}_{info["version"]}_arm64.tar.zst'
         run('tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '--mtime=@'+str(epoch),
             '--zstd', '-cf', tar, '-C', tree, 'opt', 'usr')
         control = tree/'DEBIAN/control'
         control.parent.mkdir()
-        control.write_text(f'Package: {NAME}\nVersion: {info["version"]}~git{epoch}.{revision[:12]}\n'
+        control.write_text(f'Package: {NAME}\nVersion: {info["version"]}+git{epoch}.{revision[:12]}\n'
                            'Architecture: arm64\nMaintainer: EAIDK Project <maintainer@example.invalid>\n'
-                           f'Depends: {", ".join(packages)}\nDescription: Inactive EAIDK native trial payload\n')
-        deb = out/(NAME+'_arm64.deb')
+                           f'Depends: {", ".join(packages)}\nDescription: EAIDK native utilities (inactive staging payload)\n')
+        deb = out/f'{NAME}_{info["version"]}_arm64.deb'
         run('dpkg-deb', '--root-owner-group', '-Zxz', '--build', tree, deb)
         run('dpkg-deb', '-e', deb, work/'control')
         require(list((work/'control').iterdir()) == [work/'control/control'] and

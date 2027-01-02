@@ -39,6 +39,13 @@ with tempfile.TemporaryDirectory() as tmp:
             if not rc:
                 results.append(json.loads(p.stdout) if '--json' in options else p.stdout)
         if not rc:
+            if isinstance(results[0], dict) and 'tool_version' in results[0]:
+                # This is a cross-version differential: the retired reference
+                # keeps its historical version while the native utility reports
+                # the formal release version. All other output stays identical.
+                assert results[0]['tool_version'] == '0.1.0', results[0]
+                assert results[1]['tool_version'] == '1.0.0', results[1]
+                results[0]['tool_version'] = results[1]['tool_version']
             assert results[0] == results[1], results
             if selected is not None:
                 assert results[1]['bootstate']['selected'] == selected

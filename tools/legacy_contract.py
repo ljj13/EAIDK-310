@@ -43,10 +43,6 @@ def observe(tmp):
     case('ota-option-order', 2, py + [OTA, 'status', '--json'])
     case('health-no-view', 2, py + [HEALTH])
     case('wg-unprivileged', 1, ['bash', ROOT / 'tools/wireguard/eaidk-wg', 'status'])
-    rescue = ['bash', ROOT / 'rescue/eaidk-rescue']
-    case('rescue-no-forward', 1, rescue + ['bootstate', 'arm'])
-    case('rescue-no-confirm', 1, rescue + ['uboot-restore'])
-
     # Compare runtime values, not the source representation of shell escapes.
     embedded = runpy.run_path(str(OTA))
     for name, path in [('TRIAL_FEED_SCRIPT', FEED), ('TRIAL_FEED_UNIT', FEED.with_suffix('.service'))]:
@@ -90,5 +86,5 @@ if __name__ == '__main__':
         snapshot = json.dumps(observe(Path(directory)), sort_keys=True, indent=2) + '\n'
         sys.stdout.write(snapshot)
         if hashlib.sha256(snapshot.encode()).hexdigest() != (
-                '27e4b5f470783c26ee3eedc33fb3f4470ae0d1c07e8fa349c92e1dc5e6a5cbc2'):
-            sys.exit('legacy observations differ from 839937c; review the JSON diff')
+                'f90ae032e143107c2832b2bc5aedf4152609bbb05cd0ce73e7233856258c4465'):
+            sys.exit('legacy observations differ from P16.7 retired-rescue fixture; review the JSON diff')

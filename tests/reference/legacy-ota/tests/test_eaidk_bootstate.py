@@ -200,8 +200,8 @@ class BootstateFaults(unittest.TestCase):
         self.assertEqual(before, self.pair())
 
     def test_rescue_only_dispatches_strict_inspect(self):
-        # Oracle relocated under tests/reference/legacy-ota in P16.4.
-        rescue = TOOL.parents[3] / 'rescue' / 'eaidk-rescue'
+        # Test-only oracle, retired from rescue/ with the TF builder in P16.7.
+        rescue = TOOL.parent / 'eaidk-rescue'
         for name, response in [('findmnt', 'echo /dev/mmcblk0p2'),
                                ('eaidk-bootstate', 'echo "$@"')]:
             stub = self.path.parent / name
