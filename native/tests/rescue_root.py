@@ -48,6 +48,9 @@ def build(binaries, target, *, console=None):
         loader = 'usr/lib/ld-linux-aarch64.so.1'
         multi = 'usr/lib/aarch64-linux-gnu/'
         pending[loader] = root / multi / Path(loader).name
+        if console is not None:
+            # Full needs libssl in addition to Rescue's libcrypto when validating a restored slot.
+            pending[multi + 'libssl.so.3'] = root / multi / 'libssl.so.3'
         # kmod dlopens the XZ decoder for compressed module trees.
         pending[multi + 'liblzma.so.5'] = root / multi / 'liblzma.so.5'
         while pending:

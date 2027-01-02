@@ -51,6 +51,10 @@ def emulate(root):
                    'exec env -i QEMU_CPU=cortex-a53 /usr/sbin/chroot . "$@"', 'guest', *args, cwd=root)
     info = json.loads(guest('/usr/local/bin/eaidk', 'version', '--json'))
     require(info['profile']=='Rescue' and info['raw_abi']==1, info)
+    # The restored Full executable must be loadable without the target rootfs.
+    tls = '/usr/lib/aarch64-linux-gnu/libssl.so.3'
+    loaded = guest('/lib/ld-linux-aarch64.so.1', '--preload', tls, '--list', '/usr/local/bin/eaidk')
+    require(tls in loaded, 'missing Full TLS runtime')
     guest('/bin/sh', '-lc', 'set -e; findmnt --version; sfdisk --version; e2fsck -V; '
           'depmod --version; eaidk-rescue --help; eaidk-health --help; eaidk-versions /root list')
     disk = root/'mock.raw'
