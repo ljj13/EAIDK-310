@@ -9,7 +9,7 @@ import sys
 import tempfile
 import zlib
 
-legacy = Path(__file__).resolve().parents[2] / 'ota/eaidk-bootstate'
+legacy = Path(__file__).resolve().parents[2] / 'tests/reference/legacy-ota/eaidk-bootstate'
 encode = runpy.run_path(str(legacy))['raw_encode']
 diag = bytearray(512)
 struct.pack_into('<8s5B3x8sQIBBBB', diag, 0, b'EA310BDG', 1, 1, 8, 1, 214,

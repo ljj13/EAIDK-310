@@ -5,7 +5,7 @@ import runpy
 import subprocess
 import sys
 
-legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-bootstate'))
+legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tests/reference/legacy-ota/eaidk-bootstate'))
 encode, select = legacy['raw_encode'], legacy['raw_select']
 
 

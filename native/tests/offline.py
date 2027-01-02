@@ -8,7 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-oracle = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota'))
+oracle = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tests/reference/legacy-ota/eaidk-ota'))
 legacy = oracle['cmd_offline_audit']
 
 

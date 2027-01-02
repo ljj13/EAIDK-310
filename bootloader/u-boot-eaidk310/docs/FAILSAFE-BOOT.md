@@ -3,7 +3,7 @@
 > **RETIRED — historical experiment only.** The following status, patch
 > numbering and activation steps refer to the original file backend.
 > Do not install it, change the marker or run these commands. For historical
-> reproduction use tag `v2026.12.28`. See the [current RAW-only OTA guide](../../../ota/README.md).
+> reproduction use tag `v2026.12.28`. See the [native production guide](../../../docs/native.md); the old Python guide is retained only as a [retired test oracle](../../../tests/reference/legacy-ota/README.md).
 
 Status: **DESIGN BUILD READY** — built, sandbox-proven, NOT flashed.
 Active board backend remains `NoBackend`; `REMOTE_OTA_ELIGIBLE=NO` until the
@@ -78,7 +78,7 @@ Covered by sandbox scenarios `test_short_file…` / `test_oversized_file…`.
 Two complementary userspace gates in eaidk-ota:
 * `BootcountFsBackend.arm()` refuses to arm when `dumpe2fs` proves the boot
   filesystem carries `metadata_csum` (remedy documented in
-  `ota/docs/FLASH-PLAN-P36.md`: on-site `tune2fs -O ^metadata_csum`).
+  `tests/reference/legacy-ota/docs/FLASH-PLAN-P36.md`: on-site `tune2fs -O ^metadata_csum`).
 * eaidk-bootstate's file semantics stay byte-exact and fs-agnostic.
 
 ## 2. Candidate A — what changes (and what does not)
@@ -177,7 +177,7 @@ value is a one-line defconfig change + rebuild (deterministic pipeline).
   deliberately tiny (driver + 4 env entries + sysboot) and its behaviour is
   sandbox-proven; a pre-console crash is not a credible failure mode of
   this delta, but the recovery procedure is documented in
-  `ota/docs/FLASH-PLAN-P36.md` anyway.
+  `tests/reference/legacy-ota/docs/FLASH-PLAN-P36.md` anyway.
 
 ## 4. Sandbox proof (tests/test_failsafe_sandbox.py)
 
@@ -198,9 +198,9 @@ MBR/ext4 image (`host bind`, `debugfs`-verified file bytes).  Proven matrix:
 | armed + candidate.conf missing | sysboot fails → falls to stable | unchanged |
 | armed + candidate.conf unbootable | sysboot attempt → falls to stable | unchanged |
 
-Unit tests for the Linux-side operator: `ota/tests/test_eaidk_bootstate.py`
+Unit tests for the retired Python oracle: `tests/reference/legacy-ota/tests/test_eaidk_bootstate.py`
 (20 cases: golden bytes, parse fail-closed matrix, atomic-write, lock,
-simulate chains).  Backend integration: `ota/tests/test_eaidk_backend.py`
+simulate chains).  Backend integration: `tests/reference/legacy-ota/tests/test_eaidk_backend.py`
 (10 cases: marker gating, arm/commit/rollback flows, refusal ordering).
 
 ## 5. Future activation (out of scope here)

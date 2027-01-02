@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / 'bootloader/u-boot-eaidk310/tests'))
 import test_failsafe_raw_sandbox as firmware
 
-legacy = runpy.run_path(str(root / 'ota/eaidk-bootstate'))
+legacy = runpy.run_path(str(root / 'tests/reference/legacy-ota/eaidk-bootstate'))
 record = firmware.record
 routes = ['STABLE', 'CANDIDATE', 'ALTBOOTCMD']
 

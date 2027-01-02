@@ -86,7 +86,7 @@ stores to the other sector with sequence+1. A failed store cannot set
 `bootcount_stored=1` for a candidate. A successful sector read with a bad
 CRC can expose the older valid record: a surviving `0/1` (bootcount/upgrade)
 may repeat a trial; `1/1` increments past `bootlimit=1` and rolls back.
-See [Linux clear semantics](../../../ota/README.md#bootstate-layout).
+See the [retired Python oracle's historical clear semantics](../../../tests/reference/legacy-ota/README.md#bootstate-layout) and the [native production guide](../../../docs/native.md).
 
 Device identity gate (hardware only): eMMC must report
 manfid `0xd6`, product name `HBD08G`, capacity ≥ `0x1d2000000` bytes

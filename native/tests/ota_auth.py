@@ -10,7 +10,7 @@ emulator = sys.argv[1:-2]
 subprocess.run([*emulator, sys.argv[-1]], check=True, timeout=30)
 with tempfile.TemporaryDirectory() as tmp:
     run = Path(tmp)/'run'
-    legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'ota/eaidk-ota']
+    legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-ota']
     native = [*emulator, sys.argv[-2], 'ota']
     pair = pty.openpty()
     try:

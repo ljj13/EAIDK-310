@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-old = Path(__file__).resolve().parents[2] / 'ota'
+old = Path(__file__).resolve().parents[2] / 'tests/reference/legacy-ota'
 encode = runpy.run_path(str(old / 'eaidk-bootstate'))['raw_encode']
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)

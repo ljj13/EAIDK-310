@@ -1050,7 +1050,7 @@ class Engine:
             "",
             "Status: READY_FOR_BOARD_TRIAL. This candidate has not been installed",
             "on any board; OTA install/arm and stable promotion are separate,",
-            "explicitly approved steps (see ota/README.md).",
+            "explicitly approved steps (see tests/reference/legacy-ota/README.md).",
             "",
         ]
         (out_dir / "RELEASE-NOTES-DRAFT.md").write_text("\n".join(notes), encoding="utf-8")

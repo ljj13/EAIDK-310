@@ -13,7 +13,7 @@
 #   KERNEL_BUNDLE   release bundle eaidk310-linux-6.12.108-*.tar.zst
 #   AUTHORIZED_KEYS public key(s) baked into root@rescue (no private key)
 #
-# Layout (identical to the eMMC boot geometry, ota/docs/FLASH-PLAN-P36.md):
+# Layout (identical to the eMMC boot geometry, tests/reference/legacy-ota/docs/FLASH-PLAN-P36.md):
 #   GPT, idbloader @ LBA 64, u-boot.itb @ LBA 16384,
 #   p1 512 MiB ext4 /boot, p2 remainder ext4 /
 set -euo pipefail
@@ -145,7 +145,7 @@ install -d "$WORK/rootfs/usr/local/sbin"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 install -m 0755 "$SCRIPT_DIR/eaidk-rescue" "$WORK/rootfs/usr/local/sbin/"
 for tool in eaidk-ota eaidk-bootstate eaidk-health; do
-    SRC="$SCRIPT_DIR/../ota/$tool"
+    SRC="$SCRIPT_DIR/../tests/reference/legacy-ota/$tool"
     [[ -f "$SRC" ]] || SRC="$SCRIPT_DIR/../tools/$tool"
     [[ -f "$SRC" ]] || fail "toolkit source not found: $tool"
     install -m 0755 "$SRC" "$WORK/rootfs/usr/local/sbin/"

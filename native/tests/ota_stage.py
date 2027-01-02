@@ -12,7 +12,7 @@ from payload import fixture, digest, release
 
 cmd = sys.argv[1:-1]+['ota']
 fault = sys.argv[1:-2]+[sys.argv[-1]]
-legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'ota/eaidk-ota']
+legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-ota']
 
 
 def run(args, code=0):

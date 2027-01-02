@@ -14,9 +14,9 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-OTA = ROOT / 'ota/eaidk-ota'
-RAW = ROOT / 'ota/eaidk-bootstate'
-FEED = ROOT / 'ota/templates/eaidk-trial-feed'
+OTA = ROOT / 'tests/reference/legacy-ota/eaidk-ota'
+RAW = ROOT / 'tests/reference/legacy-ota/eaidk-bootstate'
+FEED = ROOT / 'tests/reference/legacy-ota/templates/eaidk-trial-feed'
 HEALTH = ROOT / 'tools/eaidk-health'
 
 

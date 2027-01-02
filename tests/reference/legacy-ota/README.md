@@ -1,6 +1,15 @@
-# eaidk-ota — fail-safe kernel OTA for EAIDK-310
+# Legacy Python OTA test reference — EAIDK-310
 
-Production status:
+> **Retired — test oracle only.** P16.4 replaced the Python operator with the
+> C23/C++23 native utilities. This directory is retained to provide an
+> independently executable oracle for differential tests and frozen test
+> fixtures. It is not packaged, installed, enabled, or called by production,
+> and must not be used to authorize or mutate a live bootstate. The contract
+> below is historical reference material; the production implementation and
+> recovery procedure live in [`native/`](../../../native/) and
+> [`docs/native.md`](../../../docs/native.md).
+
+Historical production contract:
 
 ```
 FAILSAFE_BOOT_BACKEND=RAW_REDUNDANT

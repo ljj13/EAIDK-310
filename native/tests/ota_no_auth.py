@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-bootstate'))['raw_encode']
+encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-bootstate'))['raw_encode']
 
 
 def fingerprint(root):

@@ -87,7 +87,7 @@ raw eMMC sectors (LBA 0x6400/0x7800) plus a diagnostic breadcrumb sector
 (LBA 0x6C00) — no dependency on any filesystem or U-Boot environment.
 An identity failure, read error, no valid copy or conflicting equal sequences
 prevents a trial. One valid copy still counts, even if it is an older armed
-record. See [selection and recovery](ota/README.md#bootstate-layout).
+record. See [selection and recovery](tests/reference/legacy-ota/README.md#bootstate-layout).
 The ext4 bootcount backend is **RETIRED**; U-Boot still reads `/boot` on ext4.
 
 ## Real-board validation
@@ -128,7 +128,7 @@ bootloader/   U-Boot v2024.07-rc1 pipeline: source lock, patches
 custom-src/   human-readable mirror of the project-owned C/DTS sources
               (byte-exact vs the patch stack; see below)
 native/       multicall utilities, RAW library, feeder and offline tests
-ota/          legacy reference tools, differential tests and runbooks
+tests/reference/legacy-ota/  legacy reference tools, differential tests and runbooks
 hardware/     board hardware notes (ST7789 display experiment)
 tools/        eMMC backup/flash libs, serial capture, U-Boot packaging
 tests/        release/publication gates
@@ -179,7 +179,7 @@ in [docs/P7-BUILD-PIPELINE-AUDIT.md](docs/P7-BUILD-PIPELINE-AUDIT.md).
 
 * With the [SDK and prerequisites](docs/native.md), run `make native-verify` then `make native-package` from a Linux ext4 checkout.
 * Build [6.18.71 wifi3](kernel/linux-6.18.71-eaidk310-wifi3/): `sudo python3 tools/release-kernel.py 6.18.71-eaidk310-wifi3` on a provisioned Linux host
-* OTA framework and runbooks: [ota/README.md](ota/README.md)
+* Retired Python oracle (tests only, not production): [legacy-ota reference](tests/reference/legacy-ota/README.md)
 * U-Boot failsafe-raw build and patch stack: [bootloader/u-boot-eaidk310/](bootloader/u-boot-eaidk310/)
 * Recovery models: [docs/emmc-recovery.md](docs/emmc-recovery.md),
   [docs/rescue-tf.md](docs/rescue-tf.md)

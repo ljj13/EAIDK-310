@@ -7,7 +7,7 @@ import sys
 import tempfile
 from payload import fixture, digest, release
 
-legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'ota/eaidk-ota']
+legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-ota']
 native = [*sys.argv[1:], 'ota']
 
 

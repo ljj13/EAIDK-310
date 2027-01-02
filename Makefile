@@ -6,7 +6,7 @@ test:
 	$(PYTHON) -m unittest discover -s tests -p 'test_*.py' -v
 	$(PYTHON) -m unittest discover -s kernel/linux-6.12.108-zramfix1/tests -p 'test_*.py' -v
 	$(PYTHON) -m unittest discover -s bootloader/u-boot-eaidk310/tests -p 'test_*.py' -v
-	cd ota/tests && $(PYTHON) -B -m unittest -v test_bootstate_raw test_eaidk_bootstate test_eaidk_backend test_install_space test_inventory test_prune_staging
+	cd tests/reference/legacy-ota/tests && $(PYTHON) -B -m unittest -v test_bootstate_raw test_eaidk_bootstate test_eaidk_backend test_install_space test_inventory test_prune_staging
 	$(PYTHON) -m unittest discover -s tools -p 'test_*.py' -v
 
 verify-custom-source:

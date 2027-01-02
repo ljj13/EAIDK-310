@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-LEGACY = HERE.parents[1] / 'ota/eaidk-ota'
+LEGACY = HERE.parents[1] / 'tests/reference/legacy-ota/eaidk-ota'
 LOCK = HERE / 'ota-reference.json'
 
 # Persistent effects, not transient files, locks, or stdout. Order matters.

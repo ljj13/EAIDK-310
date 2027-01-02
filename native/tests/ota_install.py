@@ -152,7 +152,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run('arm', code=72)
         exercise(test, root, json.loads(meta.read_text()), uuid)
         import runpy
-        encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-bootstate'))['raw_encode']
+        encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-bootstate'))['raw_encode']
         if rollback:
             def pair(a,b):
                 data=bytearray(original)

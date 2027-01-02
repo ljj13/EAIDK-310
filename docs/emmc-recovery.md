@@ -25,7 +25,7 @@ eaidk-bootstate inspect --backend raw --raw-device /dev/mmcblk2 --strict --json
 On a rescue TF built from the current toolkit, `eaidk-rescue bootstate`
 provides strict read-only JSON inspection. It accepts no additional arguments.
 
-Use the authorized [OTA rollback procedure](../ota/README.md) for a failed
+Use the authorized [OTA rollback procedure](../tests/reference/legacy-ota/README.md) for a failed
 trial on an identified board with the original stable DEFAULT and matching
 four-way authorization, then recheck both records. If DEFAULT has already
 changed, rollback is not a menu repair: investigate the promotion first.

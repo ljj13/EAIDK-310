@@ -9,7 +9,7 @@ on:
       - tools/toolchain/**
       - tools/eaidk-health
       - tools/wireguard/**
-      - ota/**
+      - tests/reference/legacy-ota/**
       - rescue/**
       - Makefile
       - .github/actions/gnu-arm64/**

@@ -77,17 +77,46 @@ Run the helper from a known-good runtime, not via the selected executable.
 Restore a second known-good version after rollback. If the selection record
 itself fails validation, stop and recover from authenticated media. The helper
 does not repair shared libraries, change system links, activate a feeder or
-modify kernel OTA state. The deployed build below predates this layout.
+modify kernel OTA state.
+
+## Production layout on the reference board
+
+The reference board has used the native version store since 2027-01-02.
+`/usr/local/sbin/eaidk-versions` is the standalone root-owned helper, not a
+symlink to the selected program. `/opt/eaidk-native-versions` holds a
+content-addressed slot for the active Full ELF and the previous known-good
+Full ELF; the `eaidk` selector and the `/usr/local/bin/eaidk`,
+`/usr/local/sbin/eaidk-{health,bootstate,ota,wg,rescue}` entries resolve
+through it. The feeder and helper are separate ELF files. Only root may
+activate, roll back or repair the store. A rollback is local to the userspace
+manager and does not alter the running kernel, RAW state or feeder selection;
+keep the matching feeder layout when moving between generations.
+
+On the reference board, an actual store rollback and forward activation were
+followed by a live missing-selector test: the production command failed while
+the helper remained runnable and `repair` restored the verified current slot.
+These checks cover userspace activation recovery, not storage corruption or
+recovery of a damaged selection record. Keep both slots and the independent
+helper until a replacement has been verified on the board.
 
 ## On-device validation
 
-The reference board runs Full 0.1.0, build `5e90c8341b4ecce99edc1bfa7900170641368420`.
-These SHA256 values identify the deployed files, not arbitrary rebuilds:
+The reference board was switched to Full 0.1.0, build
+`519caef384a4f6e36e95f2ac3ee902006b7ab096`, on 2027-01-02. These SHA256
+values identify the installed store slots and tools, not arbitrary rebuilds:
 
 ```text
-3478ab8e60e47608879e2069c0a4490dab156211f4b1b67052b9d9901cc643bf  eaidk
-31e836467a676dc055e9354edf71078879067319404f7ba2b7965be63c889817  eaidk-trial-feed
+890caae0481bdcee8d227a490e8401c316da4bb2353451bc2b9b93de9d20f083  eaidk (current slot)
+3478ab8e60e47608879e2069c0a4490dab156211f4b1b67052b9d9901cc643bf  eaidk (previous slot)
+00c39936aca52fc9a527a4b18614632993db460a7c4dd38e8b40c2d06a498de8  eaidk-trial-feed
+d34af8a6ff952d669f4bddfab3fd36c20b8f611a9e085bd8a667ad4708385244  eaidk-versions
 ```
+
+The earlier production pair `3478ab8e…` (main) and
+`31e836467a676dc055e9354edf71078879067319404f7ba2b7965be63c889817`
+(feeder) is preserved as the previous-slot/support fallback. Revisions and
+hashes are evidence of the built files; check the actual selected path before
+any rollback.
 
 The native dispatcher serves health, bootstate, rescue, WG and OTA. The
 policy timer uses `eaidk-wg policy guard` through a service override. Check
@@ -131,7 +160,8 @@ power loss or deliberate hardware faults. Never start the feeder as a probe.
 Rescue omits OTA and WG applets. The executables do not wrap legacy scripts.
 Python and Shell remain build/test dependencies; feature-specific external
 services and commands may have their own interpreter requirements. The
-candidate is **not** a drop-in production upgrade. Check CLI, JSON and exit
+shipped package uses the non-activating candidate layout, so it is **not** a
+drop-in production upgrade. Check CLI, JSON and exit
 codes against consumers, especially stricter rejection paths. Review trusted
 root ownership of OTA state, revalidation of legacy staged bundles, matching
 feeder and unit paths, and WG alias identity before any separately authorized

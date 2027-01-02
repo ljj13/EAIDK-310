@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 
-legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota'))['audit_modules']
+legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tests/reference/legacy-ota/eaidk-ota'))['audit_modules']
 
 
 def check(tree, expected=None):

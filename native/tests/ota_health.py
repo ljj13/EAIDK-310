@@ -10,7 +10,7 @@ import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
-legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'ota/eaidk-ota'))['cmd_health']
+legacy = runpy.run_path(str(Path(__file__).resolve().parents[2] / 'tests/reference/legacy-ota/eaidk-ota'))['cmd_health']
 cases = []
 answers = []
 

@@ -10,7 +10,7 @@ import sys
 import tempfile
 from payload import fixture, release
 
-legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'ota/eaidk-ota']
+legacy = [sys.executable, '-B', Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-ota']
 native = [*sys.argv[1:], 'ota']
 append = 'root=UUID=10000000-0000-4000-8000-000000000001 rootwait console=ttyS2,1500000n8'
 menu = ('DEFAULT stable\nLABEL rescue\n LINUX /rescue/Image\n APPEND root=/dev/other\n'

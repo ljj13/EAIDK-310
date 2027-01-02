@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 
-legacy = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-ota'))
+legacy = runpy.run_path(str(Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-ota'))
 uuid = '10000000-0000-4000-8000-000000000001'
 append = 'root=UUID='+uuid+' rootwait console=ttyS2,1500000n8'
 menu = 'default stable\nlabel rescue\n APPEND root=/dev/other\nlabel stable\n APPEND '+append+'\n'

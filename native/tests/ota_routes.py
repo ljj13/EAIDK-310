@@ -7,7 +7,7 @@ import subprocess
 
 
 def exercise(test, root, state, uuid):
-    encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-bootstate'))['raw_encode']
+    encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-bootstate'))['raw_encode']
     assert state['state'] == 'ARMING'
     trial = encode(79, 0, 1) + encode(80, 1, 1)
     fallback = encode(81, 2, 1) + trial[512:]

@@ -10,7 +10,7 @@ import sys
 import tempfile
 from payload import fixture, digest, release, image, ram, dtb, mod
 
-legacy = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-ota'))
+legacy = runpy.run_path(str(Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-ota'))
 real = os.environ.get('EAIDK_KNOWN_GOOD_FIXTURE')
 uuid = '10000000-0000-4000-8000-000000000001'
 append = 'root=UUID='+uuid+' rootwait console=ttyS2,1500000n8'
@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as tmp:
         state.update(commit_boot_id='old',promoted_default=label,
                      candidate_identity=dict(identity,stable_default='obsolete'))
         meta.write_text(json.dumps(state))
-        encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'ota/eaidk-bootstate'))['raw_encode']
+        encode = runpy.run_path(str(Path(__file__).resolve().parents[2]/'tests/reference/legacy-ota/eaidk-bootstate'))['raw_encode']
         def authorize(stable_label):
             subprocess.run([*test,'--state-dir',folder,'--boot-dir',boot,'--run-dir',base/'run',
                             '--config-dir',base,'authorize-local','--candidate',release,'--bundle-sha256',pin,

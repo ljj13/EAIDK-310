@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     for profile, name in [('host-Development', 'host'), ('arm64-Full', 'arm')]:
         (root/name).mkdir()
         shutil.copy(build/profile/'eaidk', root/name/'eaidk')
-    encode = runpy.run_path(str(repo/'ota/eaidk-bootstate'))['raw_encode']
+    encode = runpy.run_path(str(repo/'tests/reference/legacy-ota/eaidk-bootstate'))['raw_encode']
     disk = root/'offline.img'
     with disk.open('wb') as f:
         for lba, seq in [(0x6400, 77), (0x7800, 78)]:
