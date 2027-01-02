@@ -14,7 +14,7 @@ import unittest
 PROJECT_DIR = pathlib.Path(__file__).resolve().parents[1]
 PATCH = PROJECT_DIR / "patches" / "0003-failsafe-raw-bootstate.patch"
 LOCK = PROJECT_DIR / "source-lock.json"
-OTA_TOOL = PROJECT_DIR.parents[1] / "ota" / "eaidk-bootstate"
+OTA_TOOL = PROJECT_DIR.parents[1] / "tests" / "reference" / "legacy-ota" / "eaidk-bootstate"
 COMMIT = "38ea74d6d5c05224acdb03f799897c1bdd56f8cc"
 
 
