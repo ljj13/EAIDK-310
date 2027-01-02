@@ -45,6 +45,10 @@ Use [privileged read-only checks](docs/native.md#on-device-validation) for OTA s
 
 See [Native build and test guide](docs/native.md) for the pinned GNU16 AArch64
 toolchain, CMake/Ninja, Cortex-A53 QEMU, fault injection and package layout.
+The local Windows/WSL layout, retained hardware measurements and toolchain
+recovery inputs are indexed in [workspace retention](docs/workspace.md);
+[`hardware/`](hardware/) indexes published board experiments and distinguishes
+them from local-only schematic and telemetry material.
 [Native utilities CI](https://github.com/ljj13/EAIDK-310/actions/workflows/native.yml)
 publishes inactive candidates, not kernel releases or evidence of board trials.
 The clearly marked experimental
