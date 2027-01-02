@@ -103,22 +103,26 @@ helper until a replacement has been verified on the board.
 
 ## On-device validation
 
-The reference board was switched to Full 0.1.0, build
-`519caef384a4f6e36e95f2ac3ee902006b7ab096`, on 2027-01-02. These SHA256
-values identify the installed store slots and tools, not arbitrary rebuilds:
+The reference board was switched to **Native Utilities 1.0.0 Full**, build
+`eaed2abae6cccf98b3882ebd01953f9b747b4e8a`, on 2027-01-02. Its activation
+survived a controlled ordinary reboot. An actual rollback to the previous
+Full 0.1.0 slot and forward activation back to 1.0.0 both succeeded. These
+SHA256 values identify the installed store slots and tools, not arbitrary
+rebuilds:
 
 ```text
-890caae0481bdcee8d227a490e8401c316da4bb2353451bc2b9b93de9d20f083  eaidk (current slot)
-3478ab8e60e47608879e2069c0a4490dab156211f4b1b67052b9d9901cc643bf  eaidk (previous slot)
+0063fb56d85bb54f46a0eb07a2325e57c0d610843330ad1cdf90ae0ef334755b  eaidk (current slot, 1.0.0)
+890caae0481bdcee8d227a490e8401c316da4bb2353451bc2b9b93de9d20f083  eaidk (previous slot, 0.1.0 Full)
 00c39936aca52fc9a527a4b18614632993db460a7c4dd38e8b40c2d06a498de8  eaidk-trial-feed
 d34af8a6ff952d669f4bddfab3fd36c20b8f611a9e085bd8a667ad4708385244  eaidk-versions
 ```
 
-The earlier production pair `3478ab8e…` (main) and
-`31e836467a676dc055e9354edf71078879067319404f7ba2b7965be63c889817`
-(feeder) is preserved as the previous-slot/support fallback. Revisions and
-hashes are evidence of the built files; check the actual selected path before
-any rollback.
+The feeder and versions helper are byte-identical to the independently
+installed production copies; the helper is not selected by the multicall
+store. The obsolete `3478ab8e…` slot and earlier native build were pruned
+after the 1.0.0 deployment, leaving the active and prior known-good Full
+multicall slots only. Revisions and hashes are evidence of the built files;
+check the actual selected path before any rollback.
 
 The native dispatcher serves health, bootstate, rescue, WG and OTA. The
 policy timer uses `eaidk-wg policy guard` through a service override. Check

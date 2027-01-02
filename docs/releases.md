@@ -12,7 +12,22 @@ Previous is 6.18.55 **wifi3**, not the older zramfix1 release below.
 The unchanged failsafe-raw assets remain in v2026.10.06. Daily Actions
 artifacts are candidates, not replacements for this tested bundle.
 
-## Native utilities — experimental pre-release
+## Native utilities — 1.0.0 production release
+
+**v2027.01.02.1** is the formal production release of **Native Utilities
+1.0.0**, built from `eaed2abae6cccf98b3882ebd01953f9b747b4e8a` and activated
+on the EAIDK-310 reference board. It includes the ARM64 Debian package
+(`1.0.0+git1798882088.eaed2abae6cc`), ARM64 tar.zst, separate main/versions/
+feeder debug symbols, build/runtime metadata, corresponding source and
+checksums. The active multicall ELF is
+`0063fb56d85bb54f46a0eb07a2325e57c0d610843330ad1cdf90ae0ef334755b`;
+the helper and feeder are unchanged. The release is inactive to install: it
+does not overwrite the board's version store or alter kernel, RAW state,
+U-Boot or units automatically. The board-validated kernel assets remain in
+the releases below. Formal release artifacts are verified separately from
+the immutable RC below.
+
+## Native utilities — experimental pre-release (historical)
 
 **v2027.01.02** is an experimental pre-release of **Native Utilities 0.1.0
 RC1**, not a production promotion to 1.0.0. It is built and tested in CI from

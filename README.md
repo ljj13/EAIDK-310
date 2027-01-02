@@ -24,18 +24,21 @@ the wifi3 fallback. The unchanged U-Boot assets are in
 [`native/`](native/) implements a BusyBox-style multicall program, not a
 BusyBox fork. Five C++23 applets share a C23 RAW-only bootstate library;
 the C23 trial watchdog feeder is a separate executable. The reference board
-runs the production deployment built from
-`519caef384a4f6e36e95f2ac3ee902006b7ab096` (Full 0.1.0, GCC 16.2.0) through
-its native entry points. The retired Python and shell management
-implementations are not on the board anymore. The earlier native build
-`5e90c83` is retained only as the previous version slot.
+runs **Native Utilities 1.0.0 Full**, built from
+`eaed2abae6cccf98b3882ebd01953f9b747b4e8a` with GCC 16.2.0 for Cortex-A53.
+The active multicall ELF has SHA256
+`0063fb56d85bb54f46a0eb07a2325e57c0d610843330ad1cdf90ae0ef334755b`.
+Its activation survived a controlled ordinary reboot. The retired Python
+and shell management implementations are not on the board anymore.
 
 The production `/opt/eaidk-native-versions` store holds the current and
 previous native builds. The independent `/usr/local/sbin/eaidk-versions`
 helper checks, switches, repairs and prunes that store without invoking a
-damaged `eaidk` binary: a real rollback to `5e90c83`, activation back to
-`519caef`, and repair of a live broken activation link were verified on the
-board. The separately packaged feeder is preserved for fallback, but
+damaged `eaidk` binary. On the live board, rollback from 1.0.0 to the previous
+Full 0.1.0 build `890caae0481bdcee8d227a490e8401c316da4bb2353451bc2b9b93de9d20f083`
+ran the older binary successfully; forward activation restored 1.0.0, and
+the store integrity check passed. Repair of a live broken activation link
+was verified on the board in the preceding rollout. The separately packaged feeder is preserved for fallback, but
 `eaidk-versions` does not switch it. **CI uploads inactive candidates; it
 does not automatically deploy them.**
 Use [privileged read-only checks](docs/native.md#on-device-validation) for OTA state.
@@ -46,11 +49,11 @@ toolchain, CMake/Ninja, Cortex-A53 QEMU, fault injection and package layout.
 publishes inactive candidates, not kernel releases or evidence of board trials.
 The clearly marked experimental
 [v2027.01.02 pre-release](https://github.com/ljj13/EAIDK-310/releases/tag/v2027.01.02)
-attaches the 0.1.0 RC1 candidate packages built from `d7bbe4c`, with source,
-checksums and validation limits. This is not a 1.0.0 promotion or a
-replacement for the board-validated kernel releases. Its main binary is a
-distinct build from the deployed `519caef` binary; the independently shipped
-versions helper and feeder hashes match the production deployment.
+remains an immutable historical 0.1.0 RC1 candidate built from `d7bbe4c`.
+The formal **v2027.01.02.1** release carries the board-activated
+Native Utilities 1.0.0 ARM64 packages, debug symbols, build/runtime metadata,
+source and checksums. The release does not turn unverified hardware paths into
+production guarantees; see [Releases](docs/releases.md) for scope.
 
 The experimental Rescue TF build and distribution path is retired. The
 protected eMMC **6.12.108** rescue kernel, its boot files, the native
@@ -60,8 +63,8 @@ Historical TF images are not rebuilt or republished; see
 
 ### Cortex-A53 measurements
 
-End-to-end warm-start measurements in ms on the production Cortex-A53
-board, comparing the deployed `5e90c83` and `519caef` binaries side by side
+Historical recorded end-to-end warm-start measurements in ms on the production Cortex-A53
+board, comparing the earlier `5e90c83` and `519caef` binaries side by side
 in alternating order (two warm-ups per command; 30 runs for light commands,
 15 for `wg status`/`wg cert-status`, 7 for OTA inventory/audit). Every sample
 exited successfully; CPU and peak RSS are child measurements from
